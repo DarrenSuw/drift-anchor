@@ -1,0 +1,236 @@
+{
+  "combined_rows_raw": 257673,
+  "original_leakage": {
+    "left": "train",
+    "right": "test",
+    "pair_count": 133392,
+    "distinct_left_rows": 10279,
+    "distinct_right_rows": 8541
+  },
+  "dedup": {
+    "before": 257673,
+    "dropped": 94928,
+    "after": 162745
+  },
+  "conflict_drop": {
+    "conflicting_groups": 2445,
+    "conflicting_rows": 11506,
+    "by_attack_cat": {
+      "Fuzzers": 2211,
+      "Exploits": 1983,
+      "DoS": 1876,
+      "Analysis": 1582,
+      "Reconnaissance": 1572,
+      "Backdoor": 1530,
+      "Normal": 414,
+      "Generic": 316,
+      "Worms": 12,
+      "Shellcode": 10
+    },
+    "rows_after": 151239
+  },
+  "clean_distribution": {
+    "Normal": {
+      "count": 85308,
+      "pct_%": 56.406
+    },
+    "Exploits": {
+      "count": 25451,
+      "pct_%": 16.828
+    },
+    "Fuzzers": {
+      "count": 18749,
+      "pct_%": 12.397
+    },
+    "Reconnaissance": {
+      "count": 8419,
+      "pct_%": 5.567
+    },
+    "Generic": {
+      "count": 7283,
+      "pct_%": 4.816
+    },
+    "DoS": {
+      "count": 3624,
+      "pct_%": 2.396
+    },
+    "Shellcode": {
+      "count": 1446,
+      "pct_%": 0.956
+    },
+    "Analysis": {
+      "count": 450,
+      "pct_%": 0.298
+    },
+    "Backdoor": {
+      "count": 350,
+      "pct_%": 0.231
+    },
+    "Worms": {
+      "count": 159,
+      "pct_%": 0.105
+    }
+  },
+  "clean_distribution_warnings": [],
+  "splits": {
+    "train": {
+      "rows": 105867,
+      "distribution": {
+        "Normal": {
+          "count": 59716,
+          "pct_%": 56.407
+        },
+        "Exploits": {
+          "count": 17816,
+          "pct_%": 16.829
+        },
+        "Fuzzers": {
+          "count": 13124,
+          "pct_%": 12.397
+        },
+        "Reconnaissance": {
+          "count": 5893,
+          "pct_%": 5.566
+        },
+        "Generic": {
+          "count": 5098,
+          "pct_%": 4.815
+        },
+        "DoS": {
+          "count": 2537,
+          "pct_%": 2.396
+        },
+        "Shellcode": {
+          "count": 1012,
+          "pct_%": 0.956
+        },
+        "Analysis": {
+          "count": 315,
+          "pct_%": 0.298
+        },
+        "Backdoor": {
+          "count": 245,
+          "pct_%": 0.231
+        },
+        "Worms": {
+          "count": 111,
+          "pct_%": 0.105
+        }
+      }
+    },
+    "val": {
+      "rows": 22686,
+      "distribution": {
+        "Normal": {
+          "count": 12796,
+          "pct_%": 56.405
+        },
+        "Exploits": {
+          "count": 3817,
+          "pct_%": 16.825
+        },
+        "Fuzzers": {
+          "count": 2812,
+          "pct_%": 12.395
+        },
+        "Reconnaissance": {
+          "count": 1263,
+          "pct_%": 5.567
+        },
+        "Generic": {
+          "count": 1093,
+          "pct_%": 4.818
+        },
+        "DoS": {
+          "count": 543,
+          "pct_%": 2.394
+        },
+        "Shellcode": {
+          "count": 217,
+          "pct_%": 0.957
+        },
+        "Analysis": {
+          "count": 68,
+          "pct_%": 0.3
+        },
+        "Backdoor": {
+          "count": 53,
+          "pct_%": 0.234
+        },
+        "Worms": {
+          "count": 24,
+          "pct_%": 0.106
+        }
+      }
+    },
+    "test": {
+      "rows": 22686,
+      "distribution": {
+        "Normal": {
+          "count": 12796,
+          "pct_%": 56.405
+        },
+        "Exploits": {
+          "count": 3818,
+          "pct_%": 16.83
+        },
+        "Fuzzers": {
+          "count": 2813,
+          "pct_%": 12.4
+        },
+        "Reconnaissance": {
+          "count": 1263,
+          "pct_%": 5.567
+        },
+        "Generic": {
+          "count": 1092,
+          "pct_%": 4.814
+        },
+        "DoS": {
+          "count": 544,
+          "pct_%": 2.398
+        },
+        "Shellcode": {
+          "count": 217,
+          "pct_%": 0.957
+        },
+        "Analysis": {
+          "count": 67,
+          "pct_%": 0.295
+        },
+        "Backdoor": {
+          "count": 52,
+          "pct_%": 0.229
+        },
+        "Worms": {
+          "count": 24,
+          "pct_%": 0.106
+        }
+      }
+    }
+  },
+  "post_split_leakage": [
+    {
+      "left": "train",
+      "right": "val",
+      "pair_count": 0,
+      "distinct_left_rows": 0,
+      "distinct_right_rows": 0
+    },
+    {
+      "left": "train",
+      "right": "test",
+      "pair_count": 0,
+      "distinct_left_rows": 0,
+      "distinct_right_rows": 0
+    },
+    {
+      "left": "val",
+      "right": "test",
+      "pair_count": 0,
+      "distinct_left_rows": 0,
+      "distinct_right_rows": 0
+    }
+  ],
+  "ready_for_preprocessing": true
+}

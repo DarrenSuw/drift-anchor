@@ -1,0 +1,12 @@
+{
+  "Analysis": 33.608571,
+  "Backdoor": 43.21102,
+  "DoS": 4.172921,
+  "Exploits": 0.594224,
+  "Fuzzers": 0.806667,
+  "Generic": 2.076638,
+  "Normal": 0.177284,
+  "Reconnaissance": 1.796487,
+  "Shellcode": 10.461166,
+  "Worms": 95.375676
+}
