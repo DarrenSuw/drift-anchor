@@ -1,0 +1,28 @@
+variable "aws_region" {
+  description = "AWS region to deploy into. Defaults to ap-southeast-1 (Singapore, nearest to Malaysia)."
+  type        = string
+  default     = "ap-southeast-1"
+}
+
+variable "aws_account_id" {
+  description = "AWS account ID. Required — used to ensure globally unique S3 bucket names."
+  type        = string
+}
+
+variable "environment" {
+  description = "Deployment environment (dev / staging / prod). Included in resource tags."
+  type        = string
+  default     = "dev"
+}
+
+variable "prefix" {
+  description = "Name prefix applied to all resource names. Change to deploy a parallel stack."
+  type        = string
+  default     = "drift-anchor"
+}
+
+variable "alert_email" {
+  description = "Email address to subscribe to the SNS alerts topic. Leave empty to skip subscription."
+  type        = string
+  default     = ""
+}

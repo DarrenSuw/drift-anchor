@@ -1,0 +1,393 @@
+{
+  "schema": {
+    "blocking": [],
+    "train_cats_extra": [],
+    "config_cats_missing_from_train": [],
+    "test_cats_extra": []
+  },
+  "duplicates": {
+    "train_exact": 67601,
+    "test_exact": 26387,
+    "warnings": [
+      "train has 67,601 exact duplicate rows",
+      "test has 26,387 exact duplicate rows",
+      "train: 1,772 feature groups have conflicting attack_cat labels",
+      "test: 575 feature groups have conflicting attack_cat labels"
+    ]
+  },
+  "leakage": {
+    "count": 133392,
+    "cat_breakdown": {
+      "Reconnaissance": 60407,
+      "Generic": 34136,
+      "Normal": 13014,
+      "DoS": 12866,
+      "Exploits": 10481,
+      "Fuzzers": 1725,
+      "Analysis": 600,
+      "Backdoor": 144,
+      "Shellcode": 19
+    },
+    "same_cat_count": 109106,
+    "blocking": [
+      "LEAKAGE: 133,392 test rows match train rows on all feature columns"
+    ]
+  },
+  "class_priors": [
+    {
+      "class": "Analysis",
+      "train_n": 2000,
+      "train_%": 1.141,
+      "test_n": 677,
+      "test_%": 0.822
+    },
+    {
+      "class": "Backdoor",
+      "train_n": 1746,
+      "train_%": 0.996,
+      "test_n": 583,
+      "test_%": 0.708
+    },
+    {
+      "class": "DoS",
+      "train_n": 12264,
+      "train_%": 6.994,
+      "test_n": 4089,
+      "test_%": 4.966
+    },
+    {
+      "class": "Exploits",
+      "train_n": 33393,
+      "train_%": 19.045,
+      "test_n": 11132,
+      "test_%": 13.521
+    },
+    {
+      "class": "Fuzzers",
+      "train_n": 18184,
+      "train_%": 10.371,
+      "test_n": 6062,
+      "test_%": 7.363
+    },
+    {
+      "class": "Generic",
+      "train_n": 40000,
+      "train_%": 22.813,
+      "test_n": 18871,
+      "test_%": 22.921
+    },
+    {
+      "class": "Normal",
+      "train_n": 56000,
+      "train_%": 31.938,
+      "test_n": 37000,
+      "test_%": 44.94
+    },
+    {
+      "class": "Reconnaissance",
+      "train_n": 10491,
+      "train_%": 5.983,
+      "test_n": 3496,
+      "test_%": 4.246
+    },
+    {
+      "class": "Shellcode",
+      "train_n": 1133,
+      "train_%": 0.646,
+      "test_n": 378,
+      "test_%": 0.459
+    },
+    {
+      "class": "Worms",
+      "train_n": 130,
+      "train_%": 0.074,
+      "test_n": 44,
+      "test_%": 0.053
+    }
+  ],
+  "categoricals": {
+    "proto_other_by_cat": {
+      "Backdoor": 82.82,
+      "DoS": 78.48,
+      "Analysis": 71.8,
+      "Exploits": 39.17,
+      "Reconnaissance": 17.21,
+      "Fuzzers": 8.13,
+      "Normal": 5.25,
+      "Generic": 0.71,
+      "Shellcode": 0.0,
+      "Worms": 0.0
+    },
+    "proto": {
+      "unseen_in_test": [],
+      "train_n_unique": 133
+    },
+    "service": {
+      "unseen_in_test": [],
+      "train_n_unique": 13
+    },
+    "state_crosstab_train": {
+      "Analysis": {
+        "CON": 8,
+        "ECO": 0,
+        "FIN": 564,
+        "INT": 1408,
+        "PAR": 0,
+        "REQ": 20,
+        "RST": 0,
+        "URN": 0,
+        "no": 0
+      },
+      "Backdoor": {
+        "CON": 57,
+        "ECO": 0,
+        "FIN": 272,
+        "INT": 1376,
+        "PAR": 0,
+        "REQ": 41,
+        "RST": 0,
+        "URN": 0,
+        "no": 0
+      },
+      "DoS": {
+        "CON": 295,
+        "ECO": 0,
+        "FIN": 2216,
+        "INT": 9521,
+        "PAR": 0,
+        "REQ": 230,
+        "RST": 2,
+        "URN": 0,
+        "no": 0
+      },
+      "Exploits": {
+        "CON": 596,
+        "ECO": 0,
+        "FIN": 19591,
+        "INT": 12839,
+        "PAR": 0,
+        "REQ": 360,
+        "RST": 7,
+        "URN": 0,
+        "no": 0
+      },
+      "Fuzzers": {
+        "CON": 32,
+        "ECO": 0,
+        "FIN": 11758,
+        "INT": 6050,
+        "PAR": 0,
+        "REQ": 344,
+        "RST": 0,
+        "URN": 0,
+        "no": 0
+      },
+      "Generic": {
+        "CON": 17,
+        "ECO": 0,
+        "FIN": 484,
+        "INT": 39484,
+        "PAR": 0,
+        "REQ": 14,
+        "RST": 1,
+        "URN": 0,
+        "no": 0
+      },
+      "Normal": {
+        "CON": 12099,
+        "ECO": 12,
+        "FIN": 37175,
+        "INT": 5715,
+        "PAR": 1,
+        "REQ": 925,
+        "RST": 71,
+        "URN": 1,
+        "no": 1
+      },
+      "Reconnaissance": {
+        "CON": 46,
+        "ECO": 0,
+        "FIN": 5095,
+        "INT": 5291,
+        "PAR": 0,
+        "REQ": 57,
+        "RST": 2,
+        "URN": 0,
+        "no": 0
+      },
+      "Shellcode": {
+        "CON": 0,
+        "ECO": 0,
+        "FIN": 557,
+        "INT": 576,
+        "PAR": 0,
+        "REQ": 0,
+        "RST": 0,
+        "URN": 0,
+        "no": 0
+      },
+      "Worms": {
+        "CON": 2,
+        "ECO": 0,
+        "FIN": 113,
+        "INT": 15,
+        "PAR": 0,
+        "REQ": 0,
+        "RST": 0,
+        "URN": 0,
+        "no": 0
+      }
+    },
+    "state_crosstab_test": {
+      "Analysis": {
+        "ACC": 0,
+        "CLO": 0,
+        "CON": 1,
+        "FIN": 57,
+        "INT": 619,
+        "REQ": 0,
+        "RST": 0
+      },
+      "Backdoor": {
+        "ACC": 0,
+        "CLO": 0,
+        "CON": 6,
+        "FIN": 51,
+        "INT": 522,
+        "REQ": 4,
+        "RST": 0
+      },
+      "DoS": {
+        "ACC": 0,
+        "CLO": 0,
+        "CON": 112,
+        "FIN": 1021,
+        "INT": 2918,
+        "REQ": 38,
+        "RST": 0
+      },
+      "Exploits": {
+        "ACC": 1,
+        "CLO": 0,
+        "CON": 181,
+        "FIN": 7726,
+        "INT": 3174,
+        "REQ": 50,
+        "RST": 0
+      },
+      "Fuzzers": {
+        "ACC": 1,
+        "CLO": 0,
+        "CON": 9,
+        "FIN": 3703,
+        "INT": 2317,
+        "REQ": 32,
+        "RST": 0
+      },
+      "Generic": {
+        "ACC": 0,
+        "CLO": 0,
+        "CON": 27,
+        "FIN": 518,
+        "INT": 18325,
+        "REQ": 1,
+        "RST": 0
+      },
+      "Normal": {
+        "ACC": 2,
+        "CLO": 0,
+        "CON": 6633,
+        "FIN": 24172,
+        "INT": 4485,
+        "REQ": 1707,
+        "RST": 1
+      },
+      "Reconnaissance": {
+        "ACC": 0,
+        "CLO": 1,
+        "CON": 12,
+        "FIN": 1861,
+        "INT": 1612,
+        "REQ": 10,
+        "RST": 0
+      },
+      "Shellcode": {
+        "ACC": 0,
+        "CLO": 0,
+        "CON": 1,
+        "FIN": 192,
+        "INT": 185,
+        "REQ": 0,
+        "RST": 0
+      },
+      "Worms": {
+        "ACC": 0,
+        "CLO": 0,
+        "CON": 0,
+        "FIN": 38,
+        "INT": 6,
+        "REQ": 0,
+        "RST": 0
+      }
+    },
+    "state": {
+      "unseen_in_test": [
+        "ACC",
+        "CLO"
+      ],
+      "train_n_unique": 9
+    }
+  },
+  "needs_review": {
+    "rate": {
+      "found": true,
+      "describe": {
+        "count": 175341.0,
+        "mean": 95406.1871,
+        "std": 165400.9785,
+        "min": 0.0,
+        "25%": 32.7861,
+        "50%": 3225.8065,
+        "75%": 125000.0003,
+        "max": 1000000.003
+      }
+    },
+    "is_ftp_login": {
+      "found": true,
+      "value_counts": {
+        "0": 172774,
+        "1": 2545,
+        "4": 16,
+        "2": 6
+      }
+    },
+    "is_sm_ips_ports": {
+      "found": true,
+      "value_counts": {
+        "0": 172579,
+        "1": 2762
+      }
+    }
+  },
+  "feature_stats": {
+    "zero_variance": [],
+    "extreme_range": [
+      "sload"
+    ]
+  },
+  "summary": {
+    "blocking": [
+      "LEAKAGE: 133,392 test rows match train rows on all feature columns",
+      "LEAKAGE: 133,392 test rows match train rows on all feature columns"
+    ],
+    "warnings": [
+      "train has 67,601 exact duplicate rows",
+      "test has 26,387 exact duplicate rows",
+      "train: 1,772 feature groups have conflicting attack_cat labels",
+      "test: 575 feature groups have conflicting attack_cat labels",
+      "class 'Worms' has only 44 samples in TEST",
+      "'state': test-only values ['ACC', 'CLO'] \u2014 will crash ordinal encoder at inference"
+    ],
+    "ready_for_training": false
+  }
+}

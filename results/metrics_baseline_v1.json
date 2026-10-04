@@ -1,0 +1,820 @@
+{
+  "L0_full": {
+    "best_iteration": 2060,
+    "val_mlogloss": 0.327129,
+    "macro_f1": 0.734717,
+    "weighted_f1": 0.867984,
+    "accuracy": 0.863881,
+    "fpr_normal": 0.12754,
+    "per_class": {
+      "Analysis": {
+        "precision": 0.463415,
+        "recall": 0.283582,
+        "f1": 0.351852,
+        "support": 67
+      },
+      "Backdoor": {
+        "precision": 0.888889,
+        "recall": 0.615385,
+        "f1": 0.727273,
+        "support": 52
+      },
+      "DoS": {
+        "precision": 0.617021,
+        "recall": 0.479779,
+        "f1": 0.539814,
+        "support": 544
+      },
+      "Exploits": {
+        "precision": 0.860067,
+        "recall": 0.880566,
+        "f1": 0.870195,
+        "support": 3818
+      },
+      "Fuzzers": {
+        "precision": 0.608994,
+        "recall": 0.852115,
+        "f1": 0.710327,
+        "support": 2813
+      },
+      "Generic": {
+        "precision": 0.963844,
+        "recall": 0.927656,
+        "f1": 0.945404,
+        "support": 1092
+      },
+      "Normal": {
+        "precision": 0.959271,
+        "recall": 0.87246,
+        "f1": 0.913809,
+        "support": 12796
+      },
+      "Reconnaissance": {
+        "precision": 0.858309,
+        "recall": 0.916073,
+        "f1": 0.88625,
+        "support": 1263
+      },
+      "Shellcode": {
+        "precision": 0.634058,
+        "recall": 0.806452,
+        "f1": 0.709939,
+        "support": 217
+      },
+      "Worms": {
+        "precision": 0.642857,
+        "recall": 0.75,
+        "f1": 0.692308,
+        "support": 24
+      }
+    },
+    "worms_bootstrap": {
+      "mean_f1": 0.8575470175827469,
+      "ci_low": 0.7398202324561542,
+      "ci_high": 0.9752738027093395,
+      "n_test": 24
+    },
+    "top15_features": [
+      [
+        "dttl",
+        79.4196548461914
+      ],
+      [
+        "ct_state_ttl",
+        59.526824951171875
+      ],
+      [
+        "sttl",
+        55.81401062011719
+      ],
+      [
+        "ct_dst_sport_ltm",
+        32.163822174072266
+      ],
+      [
+        "service",
+        25.65449333190918
+      ],
+      [
+        "dwin",
+        15.411310195922852
+      ],
+      [
+        "dbytes",
+        12.619813919067383
+      ],
+      [
+        "state",
+        11.470362663269043
+      ],
+      [
+        "dmean",
+        10.857734680175781
+      ],
+      [
+        "swin",
+        10.381709098815918
+      ],
+      [
+        "sbytes",
+        8.557373046875
+      ],
+      [
+        "response_body_len",
+        8.197266578674316
+      ],
+      [
+        "ct_srv_dst",
+        7.88026237487793
+      ],
+      [
+        "dloss",
+        7.770651340484619
+      ],
+      [
+        "trans_depth",
+        7.636996269226074
+      ]
+    ],
+    "weight_instability_risk": false
+  },
+  "L1_no_ct": {
+    "best_iteration": 1969,
+    "val_mlogloss": 0.408892,
+    "macro_f1": 0.685543,
+    "weighted_f1": 0.836666,
+    "accuracy": 0.826281,
+    "fpr_normal": 0.173961,
+    "per_class": {
+      "Analysis": {
+        "precision": 0.439024,
+        "recall": 0.268657,
+        "f1": 0.333333,
+        "support": 67
+      },
+      "Backdoor": {
+        "precision": 0.815789,
+        "recall": 0.596154,
+        "f1": 0.688889,
+        "support": 52
+      },
+      "DoS": {
+        "precision": 0.537832,
+        "recall": 0.483456,
+        "f1": 0.509197,
+        "support": 544
+      },
+      "Exploits": {
+        "precision": 0.855169,
+        "recall": 0.84285,
+        "f1": 0.848965,
+        "support": 3818
+      },
+      "Fuzzers": {
+        "precision": 0.521184,
+        "recall": 0.82652,
+        "f1": 0.639263,
+        "support": 2813
+      },
+      "Generic": {
+        "precision": 0.945591,
+        "recall": 0.923077,
+        "f1": 0.934198,
+        "support": 1092
+      },
+      "Normal": {
+        "precision": 0.960734,
+        "recall": 0.826039,
+        "f1": 0.88831,
+        "support": 12796
+      },
+      "Reconnaissance": {
+        "precision": 0.844689,
+        "recall": 0.912906,
+        "f1": 0.877473,
+        "support": 1263
+      },
+      "Shellcode": {
+        "precision": 0.324826,
+        "recall": 0.645161,
+        "f1": 0.432099,
+        "support": 217
+      },
+      "Worms": {
+        "precision": 0.633333,
+        "recall": 0.791667,
+        "f1": 0.703704,
+        "support": 24
+      }
+    },
+    "worms_bootstrap": {
+      "mean_f1": 0.8828832026508349,
+      "ci_low": 0.7759060172734344,
+      "ci_high": 0.9898603880282353,
+      "n_test": 24
+    },
+    "top15_features": [
+      [
+        "dttl",
+        92.70515441894531
+      ],
+      [
+        "sttl",
+        60.026512145996094
+      ],
+      [
+        "service",
+        27.084875106811523
+      ],
+      [
+        "state",
+        16.804969787597656
+      ],
+      [
+        "dbytes",
+        14.974081039428711
+      ],
+      [
+        "swin",
+        13.137093544006348
+      ],
+      [
+        "dmean",
+        10.985208511352539
+      ],
+      [
+        "sbytes",
+        7.727461338043213
+      ],
+      [
+        "dloss",
+        7.518748760223389
+      ],
+      [
+        "response_body_len",
+        7.205392837524414
+      ],
+      [
+        "trans_depth",
+        6.995879173278809
+      ],
+      [
+        "proto",
+        6.3362603187561035
+      ],
+      [
+        "sloss",
+        5.651202201843262
+      ],
+      [
+        "spkts",
+        5.610078811645508
+      ],
+      [
+        "smean",
+        5.4141435623168945
+      ]
+    ],
+    "weight_instability_risk": false
+  },
+  "L2_no_ct_no_artifacts": {
+    "best_iteration": 2274,
+    "val_mlogloss": 0.418683,
+    "macro_f1": 0.664546,
+    "weighted_f1": 0.835817,
+    "accuracy": 0.825399,
+    "fpr_normal": 0.173179,
+    "per_class": {
+      "Analysis": {
+        "precision": 0.310345,
+        "recall": 0.268657,
+        "f1": 0.288,
+        "support": 67
+      },
+      "Backdoor": {
+        "precision": 0.885714,
+        "recall": 0.596154,
+        "f1": 0.712644,
+        "support": 52
+      },
+      "DoS": {
+        "precision": 0.475149,
+        "recall": 0.439338,
+        "f1": 0.456543,
+        "support": 544
+      },
+      "Exploits": {
+        "precision": 0.853309,
+        "recall": 0.841016,
+        "f1": 0.847118,
+        "support": 3818
+      },
+      "Fuzzers": {
+        "precision": 0.52354,
+        "recall": 0.822254,
+        "f1": 0.639746,
+        "support": 2813
+      },
+      "Generic": {
+        "precision": 0.943978,
+        "recall": 0.925824,
+        "f1": 0.934813,
+        "support": 1092
+      },
+      "Normal": {
+        "precision": 0.960683,
+        "recall": 0.826821,
+        "f1": 0.88874,
+        "support": 12796
+      },
+      "Reconnaissance": {
+        "precision": 0.856195,
+        "recall": 0.91924,
+        "f1": 0.886598,
+        "support": 1263
+      },
+      "Shellcode": {
+        "precision": 0.333333,
+        "recall": 0.672811,
+        "f1": 0.445802,
+        "support": 217
+      },
+      "Worms": {
+        "precision": 0.483871,
+        "recall": 0.625,
+        "f1": 0.545455,
+        "support": 24
+      }
+    },
+    "worms_bootstrap": {
+      "mean_f1": 0.7669312772043329,
+      "ci_low": 0.6147153950699553,
+      "ci_high": 0.9191471593387104,
+      "n_test": 24
+    },
+    "top15_features": [
+      [
+        "service",
+        23.4907169342041
+      ],
+      [
+        "proto",
+        17.054170608520508
+      ],
+      [
+        "state",
+        16.64585304260254
+      ],
+      [
+        "dbytes",
+        15.029046058654785
+      ],
+      [
+        "swin",
+        12.291667938232422
+      ],
+      [
+        "dmean",
+        9.737305641174316
+      ],
+      [
+        "dloss",
+        6.4983601570129395
+      ],
+      [
+        "sbytes",
+        6.085419654846191
+      ],
+      [
+        "trans_depth",
+        6.06399393081665
+      ],
+      [
+        "response_body_len",
+        5.562854290008545
+      ],
+      [
+        "sloss",
+        5.2328996658325195
+      ],
+      [
+        "spkts",
+        4.9496636390686035
+      ],
+      [
+        "smean",
+        4.585560321807861
+      ],
+      [
+        "dpkts",
+        4.314213752746582
+      ],
+      [
+        "dload",
+        3.8291890621185303
+      ]
+    ],
+    "weight_instability_risk": false
+  },
+  "L3_conn_native": {
+    "best_iteration": 1868,
+    "val_mlogloss": 0.452819,
+    "macro_f1": 0.650263,
+    "weighted_f1": 0.822059,
+    "accuracy": 0.805695,
+    "fpr_normal": 0.208034,
+    "per_class": {
+      "Analysis": {
+        "precision": 0.228814,
+        "recall": 0.402985,
+        "f1": 0.291892,
+        "support": 67
+      },
+      "Backdoor": {
+        "precision": 0.702128,
+        "recall": 0.634615,
+        "f1": 0.666667,
+        "support": 52
+      },
+      "DoS": {
+        "precision": 0.387863,
+        "recall": 0.540441,
+        "f1": 0.451613,
+        "support": 544
+      },
+      "Exploits": {
+        "precision": 0.871424,
+        "recall": 0.789942,
+        "f1": 0.828685,
+        "support": 3818
+      },
+      "Fuzzers": {
+        "precision": 0.504535,
+        "recall": 0.850338,
+        "f1": 0.633307,
+        "support": 2813
+      },
+      "Generic": {
+        "precision": 0.926497,
+        "recall": 0.934982,
+        "f1": 0.93072,
+        "support": 1092
+      },
+      "Normal": {
+        "precision": 0.974704,
+        "recall": 0.791966,
+        "f1": 0.873884,
+        "support": 12796
+      },
+      "Reconnaissance": {
+        "precision": 0.819502,
+        "recall": 0.938242,
+        "f1": 0.874862,
+        "support": 1263
+      },
+      "Shellcode": {
+        "precision": 0.275042,
+        "recall": 0.746544,
+        "f1": 0.401985,
+        "support": 217
+      },
+      "Worms": {
+        "precision": 0.518519,
+        "recall": 0.583333,
+        "f1": 0.54902,
+        "support": 24
+      }
+    },
+    "worms_bootstrap": {
+      "mean_f1": 0.7361108778521182,
+      "ci_low": 0.5732526329448814,
+      "ci_high": 0.8989691227593549,
+      "n_test": 24
+    },
+    "top15_features": [
+      [
+        "service",
+        16.63164710998535
+      ],
+      [
+        "dbytes",
+        8.561214447021484
+      ],
+      [
+        "dmean",
+        7.1827826499938965
+      ],
+      [
+        "proto",
+        6.330179691314697
+      ],
+      [
+        "sbytes",
+        5.593399524688721
+      ],
+      [
+        "smean",
+        4.711801052093506
+      ],
+      [
+        "dpkts",
+        4.463809490203857
+      ],
+      [
+        "spkts",
+        4.412394046783447
+      ],
+      [
+        "dload",
+        2.3363876342773438
+      ],
+      [
+        "sload",
+        1.980512261390686
+      ],
+      [
+        "dur",
+        1.9181702136993408
+      ]
+    ],
+    "weight_instability_risk": false
+  },
+  "L4_no_worms_giveaways": {
+    "best_iteration": 2060,
+    "val_mlogloss": 0.343141,
+    "macro_f1": 0.691336,
+    "weighted_f1": 0.85997,
+    "accuracy": 0.855946,
+    "fpr_normal": 0.1309,
+    "per_class": {
+      "Analysis": {
+        "precision": 0.425,
+        "recall": 0.253731,
+        "f1": 0.317757,
+        "support": 67
+      },
+      "Backdoor": {
+        "precision": 0.833333,
+        "recall": 0.576923,
+        "f1": 0.681818,
+        "support": 52
+      },
+      "DoS": {
+        "precision": 0.514218,
+        "recall": 0.398897,
+        "f1": 0.449275,
+        "support": 544
+      },
+      "Exploits": {
+        "precision": 0.844762,
+        "recall": 0.867994,
+        "f1": 0.85622,
+        "support": 3818
+      },
+      "Fuzzers": {
+        "precision": 0.603243,
+        "recall": 0.846427,
+        "f1": 0.704438,
+        "support": 2813
+      },
+      "Generic": {
+        "precision": 0.955535,
+        "recall": 0.924908,
+        "f1": 0.939972,
+        "support": 1092
+      },
+      "Normal": {
+        "precision": 0.958376,
+        "recall": 0.8691,
+        "f1": 0.911557,
+        "support": 12796
+      },
+      "Reconnaissance": {
+        "precision": 0.846834,
+        "recall": 0.91053,
+        "f1": 0.877528,
+        "support": 1263
+      },
+      "Shellcode": {
+        "precision": 0.603636,
+        "recall": 0.764977,
+        "f1": 0.674797,
+        "support": 217
+      },
+      "Worms": {
+        "precision": 0.5,
+        "recall": 0.5,
+        "f1": 0.5,
+        "support": 24
+      }
+    },
+    "worms_bootstrap": {
+      "mean_f1": 0.6642473642216102,
+      "ci_low": 0.4787328311066297,
+      "ci_high": 0.8497618973365908,
+      "n_test": 24
+    },
+    "top15_features": [
+      [
+        "ct_state_ttl",
+        129.36155700683594
+      ],
+      [
+        "swin",
+        24.096105575561523
+      ],
+      [
+        "proto",
+        16.19895362854004
+      ],
+      [
+        "dmean",
+        13.9739351272583
+      ],
+      [
+        "trans_depth",
+        12.951309204101562
+      ],
+      [
+        "dbytes",
+        12.310491561889648
+      ],
+      [
+        "ct_src_dport_ltm",
+        11.107738494873047
+      ],
+      [
+        "ct_srv_dst",
+        9.354069709777832
+      ],
+      [
+        "sbytes",
+        8.67474365234375
+      ],
+      [
+        "response_body_len",
+        8.4042387008667
+      ],
+      [
+        "dloss",
+        8.175790786743164
+      ],
+      [
+        "ct_flw_http_mthd",
+        6.720077991485596
+      ],
+      [
+        "smean",
+        6.2635955810546875
+      ],
+      [
+        "ct_dst_src_ltm",
+        5.880834579467773
+      ],
+      [
+        "sloss",
+        5.706246852874756
+      ]
+    ],
+    "weight_instability_risk": false
+  },
+  "L5_no_ttl_proxies": {
+    "best_iteration": 2060,
+    "val_mlogloss": 0.34377,
+    "macro_f1": 0.690656,
+    "weighted_f1": 0.860671,
+    "accuracy": 0.856564,
+    "fpr_normal": 0.130588,
+    "per_class": {
+      "Analysis": {
+        "precision": 0.45,
+        "recall": 0.268657,
+        "f1": 0.336449,
+        "support": 67
+      },
+      "Backdoor": {
+        "precision": 0.852941,
+        "recall": 0.557692,
+        "f1": 0.674419,
+        "support": 52
+      },
+      "DoS": {
+        "precision": 0.516432,
+        "recall": 0.404412,
+        "f1": 0.453608,
+        "support": 544
+      },
+      "Exploits": {
+        "precision": 0.846508,
+        "recall": 0.866684,
+        "f1": 0.856477,
+        "support": 3818
+      },
+      "Fuzzers": {
+        "precision": 0.604904,
+        "recall": 0.850693,
+        "f1": 0.707047,
+        "support": 2813
+      },
+      "Generic": {
+        "precision": 0.953774,
+        "recall": 0.925824,
+        "f1": 0.939591,
+        "support": 1092
+      },
+      "Normal": {
+        "precision": 0.959548,
+        "recall": 0.869412,
+        "f1": 0.912259,
+        "support": 12796
+      },
+      "Reconnaissance": {
+        "precision": 0.845081,
+        "recall": 0.911322,
+        "f1": 0.876952,
+        "support": 1263
+      },
+      "Shellcode": {
+        "precision": 0.585714,
+        "recall": 0.75576,
+        "f1": 0.65996,
+        "support": 217
+      },
+      "Worms": {
+        "precision": 0.48,
+        "recall": 0.5,
+        "f1": 0.489796,
+        "support": 24
+      }
+    },
+    "worms_bootstrap": {
+      "mean_f1": 0.66288853926645,
+      "ci_low": 0.48066602241653955,
+      "ci_high": 0.8451110561163604,
+      "n_test": 24
+    },
+    "top15_features": [
+      [
+        "swin",
+        44.54429626464844
+      ],
+      [
+        "proto",
+        24.59309196472168
+      ],
+      [
+        "dbytes",
+        13.003454208374023
+      ],
+      [
+        "trans_depth",
+        12.882772445678711
+      ],
+      [
+        "dmean",
+        12.772518157958984
+      ],
+      [
+        "ct_src_dport_ltm",
+        10.805261611938477
+      ],
+      [
+        "ct_flw_http_mthd",
+        10.434473991394043
+      ],
+      [
+        "ct_srv_dst",
+        9.028329849243164
+      ],
+      [
+        "sbytes",
+        8.908003807067871
+      ],
+      [
+        "dloss",
+        8.571795463562012
+      ],
+      [
+        "response_body_len",
+        7.921881675720215
+      ],
+      [
+        "ct_dst_src_ltm",
+        6.287721157073975
+      ],
+      [
+        "smean",
+        6.0124030113220215
+      ],
+      [
+        "dload",
+        5.476418495178223
+      ],
+      [
+        "sloss",
+        5.40733528137207
+      ]
+    ],
+    "weight_instability_risk": false
+  }
+}
