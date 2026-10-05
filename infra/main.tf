@@ -56,10 +56,11 @@ resource "aws_sns_topic" "alerts" {
 module "scoring" {
   source = "./modules/scoring"
 
-  prefix         = local.prefix
-  aws_account_id = var.aws_account_id
+  prefix           = local.prefix
+  aws_account_id   = var.aws_account_id
   alerts_topic_arn = aws_sns_topic.alerts.arn
-  common_tags    = local.common_tags
+  common_tags      = local.common_tags
+  ml_layer_arn     = var.ml_layer_arn
 }
 
 module "ingestion" {
@@ -69,6 +70,7 @@ module "ingestion" {
   features_table_arn  = module.scoring.features_table_arn
   features_table_name = module.scoring.features_table_name
   common_tags         = local.common_tags
+  ml_layer_arn        = var.ml_layer_arn
 }
 
 module "serving" {

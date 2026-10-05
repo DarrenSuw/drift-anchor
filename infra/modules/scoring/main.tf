@@ -168,6 +168,7 @@ resource "aws_lambda_function" "scorer" {
   timeout     = 60
   memory_size = 512
   role        = aws_iam_role.scorer.arn
+  layers      = [var.ml_layer_arn]
 
   environment {
     variables = {

@@ -17,3 +17,8 @@ variable "common_tags" {
   description = "Tags applied to all taggable resources."
   type        = map(string)
 }
+
+variable "ml_layer_arn" {
+  description = "ARN of the Lambda Layer containing ML dependencies (xgboost, shap, numpy, etc). Published by scripts/build_layer.ps1."
+  type        = string
+}

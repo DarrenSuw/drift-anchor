@@ -119,6 +119,7 @@ resource "aws_lambda_function" "feature_processor" {
   timeout          = 30
   memory_size      = 256
   role             = aws_iam_role.feature_processor.arn
+  layers           = [var.ml_layer_arn]
 
   environment {
     variables = {
