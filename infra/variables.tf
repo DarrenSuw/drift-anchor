@@ -26,3 +26,8 @@ variable "alert_email" {
   type        = string
   default     = ""
 }
+
+variable "ml_layer_arn" {
+  description = "ARN of the Lambda Layer containing ML dependencies (xgboost, shap, numpy, etc). Obtained by running scripts/build_layer.ps1 and copying the printed LayerVersionArn."
+  type        = string
+}

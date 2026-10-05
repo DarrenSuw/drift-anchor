@@ -30,9 +30,11 @@ def lambda_handler(event, context):
     
     for record in records:
         try:
-            body = record.get("body", "{}")
+            body = record.get("body")
+            if body is None:
+                body = "{}"
             zeek_row = json.loads(body)
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, TypeError) as e:
             logger.warning("JSON parse failed", extra={"body": record.get("body"), "error": str(e)})
             failed += 1
             continue
