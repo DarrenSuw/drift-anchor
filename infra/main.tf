@@ -82,5 +82,7 @@ module "serving" {
   sns_topic_arn        = aws_sns_topic.alerts.arn
   sns_topic_name       = aws_sns_topic.alerts.name
   alert_email          = var.alert_email
+  throttle_rate_limit  = var.api_throttle_rate_limit
+  throttle_burst_limit = var.api_throttle_burst_limit
   common_tags          = local.common_tags
 }

@@ -107,7 +107,7 @@ data "aws_iam_policy_document" "lambda_assume_role" {
 
 data "aws_iam_policy_document" "scorer" {
   statement {
-    sid = "S3ModelRead"
+    sid     = "S3ModelRead"
     actions = ["s3:GetObject"]
     resources = [
       aws_s3_bucket.model_store.arn,
@@ -117,13 +117,13 @@ data "aws_iam_policy_document" "scorer" {
 
   statement {
     sid       = "DynamoDBReadFeatures"
-    actions   = ["dynamodb:GetItem"]
+    actions   = ["dynamodb:GetItem", "dynamodb:Scan"]
     resources = [aws_dynamodb_table.features.arn]
   }
 
   statement {
     sid       = "DynamoDBWriteAlerts"
-    actions   = ["dynamodb:PutItem"]
+    actions   = ["dynamodb:PutItem", "dynamodb:Scan"] # Scan: GET /alerts (bounded page)
     resources = [aws_dynamodb_table.alerts.arn]
   }
 
@@ -172,13 +172,21 @@ resource "aws_lambda_function" "scorer" {
 
   environment {
     variables = {
-      MODEL_BUCKET   = aws_s3_bucket.model_store.bucket
-      MODEL_KEY      = "models/xgboost_baseline_v1.pkl"
-      FEATURES_TABLE = aws_dynamodb_table.features.name
-      ALERTS_TABLE   = aws_dynamodb_table.alerts.name
-      SNS_TOPIC_ARN  = var.alerts_topic_arn
-      LOG_LEVEL      = "INFO"
+      MODEL_BUCKET    = aws_s3_bucket.model_store.bucket
+      MODEL_KEY       = "models/xgboost_baseline_v1.ubj"
+      FEATURES_TABLE  = aws_dynamodb_table.features.name
+      ALERTS_TABLE    = aws_dynamodb_table.alerts.name
+      SNS_TOPIC_ARN   = var.alerts_topic_arn
+      LOG_LEVEL       = "INFO"
+      ALERT_THRESHOLD = "0.70"
     }
+  }
+
+  # Real handler code is deployed by scripts/build_function.ps1, not by
+  # Terraform. Without this, an apply could push the stub back over it.
+  # Remove once Terraform packages the real code itself (P1).
+  lifecycle {
+    ignore_changes = [filename, source_code_hash]
   }
 
   tags = var.common_tags

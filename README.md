@@ -261,6 +261,9 @@ drift-anchor/
 ## Reproducing
 
 ```bash
+# 0. Install pinned dependencies (Python 3.12)
+pip install -r requirements.txt
+
 # 1. Clean and re-split the data
 python -m src.rebuild_split
 
@@ -278,5 +281,7 @@ python -m src.ingestion.sqs_publisher
 python -m pytest tests/ -W ignore::UserWarning
 ```
 
-**Requirements:** Python 3.12, `pandas`, `numpy`, `scikit-learn`, `xgboost`, `pyarrow`.
-`boto3` only required for `DRIFT_ANCHOR_ENV=aws`.
+**Requirements:** Python 3.12. Exact pins are in `requirements.txt` (research,
+local dev, CI) and `requirements-lambda.txt` (Lambda layer). `boto3` is only
+needed for `DRIFT_ANCHOR_ENV=aws`. Step 3 only compares saved results while
+`COMPARE_LEVELS = True` in `src/train_baseline.py`.

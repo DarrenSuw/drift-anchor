@@ -14,10 +14,15 @@ New-Item -ItemType Directory -Force -Path "build/python" | Out-Null
 Write-Host "==> Installing dependencies into build/python using Lambda runtime image..." -ForegroundColor Cyan
 Write-Host "    (This may take a few minutes on first run)" -ForegroundColor Gray
 
+# --entrypoint pip: the Lambda base image's default entrypoint starts the
+# runtime emulator instead of running the command passed to it.
+# Dependencies come from requirements-lambda.txt (exact pins).
 docker run --rm `
+  --entrypoint pip `
   -v "${PWD}/build:/build" `
+  -v "${PWD}/requirements-lambda.txt:/requirements-lambda.txt:ro" `
   public.ecr.aws/lambda/python:3.12 `
-  pip install xgboost scikit-learn shap numpy pyarrow `
+  install -r /requirements-lambda.txt `
     --target /build/python `
     --no-cache-dir `
     --quiet

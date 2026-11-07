@@ -30,19 +30,29 @@ METRICS_PATH = RESULTS_DIR / "metrics_baseline_v1.json"
 RANDOM_SEED = 42
 
 # ─── Label Definitions ───────────────────────────────────────────────────────
-# attack_cat values in the dataset (string labels)
+# attack_cat values in the dataset (string labels).
+#
+# ORDER IS A CONTRACT: list index == model output index. The model is trained
+# on sklearn LabelEncoder codes, and LabelEncoder sorts classes
+# alphabetically, so this list MUST stay sorted. The scorer decodes
+# predict() output with this list (unless the model artifact carries its own
+# class_names attribute). A previous unsorted order mapped the model's Normal
+# output (index 6) to "Generic".
 ATTACK_CATEGORIES = [
-    "Normal",
-    "Fuzzers",
     "Analysis",
     "Backdoor",
     "DoS",
     "Exploits",
+    "Fuzzers",
     "Generic",
+    "Normal",
     "Reconnaissance",
     "Shellcode",
     "Worms",
 ]
+assert ATTACK_CATEGORIES == sorted(ATTACK_CATEGORIES), (
+    "ATTACK_CATEGORIES must be in LabelEncoder (sorted) order"
+)
 NUM_CLASSES = len(ATTACK_CATEGORIES)  # 10 (Normal + 9 attack types)
 
 # ─── Feature Buckets (Reproducibility Tier System) ──────────────────────────
