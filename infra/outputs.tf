@@ -47,3 +47,8 @@ output "api_function_name" {
   description = "API Lambda name."
   value       = module.serving.api_function_name
 }
+
+output "dashboard_url" {
+  description = "CloudWatch operations dashboard."
+  value       = "https://${var.aws_region}.console.aws.amazon.com/cloudwatch/home?region=${var.aws_region}#dashboards/dashboard/${module.monitoring.dashboard_name}"
+}

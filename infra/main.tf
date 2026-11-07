@@ -130,6 +130,13 @@ module "monitoring" {
   permissions_boundary_arn = local.permissions_boundary_arn
   log_retention_days       = var.log_retention_days
   common_tags              = local.common_tags
+
+  aws_region                 = var.aws_region
+  scorer_function_name       = module.scoring.scorer_function_name
+  api_function_name          = module.serving.api_function_name
+  queue_name                 = element(split(":", module.ingestion.queue_arn), 5)
+  dlq_name                   = module.ingestion.dlq_name
+  alert_rate_alarm_threshold = var.alert_rate_alarm_threshold
 }
 
 # ─── Ownership hand-offs ─────────────────────────────────────────────────────
