@@ -1,7 +1,7 @@
 """
 Release an exported bundle to the model store (separate from `terraform apply`).
 
-    python scripts/release_model.py --version xgb-live-v2
+    python scripts/release_model.py --version xgb-live-v2.1
 
 1. Loads models/bundles/<version>/ with the serving code (schema, version
    guard, feature/scaler consistency) — a broken bundle never uploads.

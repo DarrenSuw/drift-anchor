@@ -40,7 +40,7 @@ variable "ml_layer_version" {
 variable "model_version" {
   description = "Released bundle to serve (scripts/release_model.py uploads it first; plan fails if absent)."
   type        = string
-  default     = "xgb-live-v2"
+  default     = "xgb-live-v2.1"
 }
 
 variable "pipeline_enabled" {
