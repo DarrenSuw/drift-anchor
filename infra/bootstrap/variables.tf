@@ -30,6 +30,28 @@ variable "github_repository" {
   description = "owner/name allowed to assume the CI roles via OIDC."
   type        = string
   default     = "DarrenSuw/drift-anchor"
+
+  validation {
+    condition     = length(split("/", var.github_repository)) == 2
+    error_message = "github_repository must be owner/name."
+  }
+}
+
+# GitHub is moving the OIDC `sub` claim to an immutable form that embeds these
+# ids (repo:owner@<owner_id>/name@<repo_id>:...), so that renaming a repo or
+# account cannot hand its trust to someone else. Both forms are accepted; the
+# ids come from https://api.github.com/users/<owner> and
+# https://api.github.com/repos/<owner>/<name>.
+variable "github_owner_id" {
+  description = "Numeric GitHub account id of the repository owner."
+  type        = number
+  default     = 230840171
+}
+
+variable "github_repository_id" {
+  description = "Numeric GitHub repository id."
+  type        = number
+  default     = 1405100060
 }
 
 variable "analyst_user_names" {
