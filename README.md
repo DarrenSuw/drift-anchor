@@ -226,9 +226,54 @@ semantics, enrich `zeek_row` with `sttl`/`dttl` from packet-level Zeek scripts.
 | `DRIFT_ANCHOR_LOCAL_OUT` | `data/processed/local_queue.jsonl` | Output path in local mode |
 | `DRIFT_ANCHOR_SQS_URL` | *(empty)* | Required in aws mode; `ConfigurationError` if missing |
 | `DRIFT_ANCHOR_BATCH_SIZE` | `10` | SQS batch size (max 10, the SQS hard limit) |
+| `DRIFT_ANCHOR_SENSOR_ID` | `local` | Prefix of every `flow_id` this sensor emits |
 
-Switching from local dev to production is one env var change (`DRIFT_ANCHOR_ENV=aws`)
-with no code modifications.
+Each published message follows the versioned `drift-anchor/flow-features/v1`
+contract in [`src/contracts.py`](src/contracts.py): connection identity
+(`flow_id` from the Zeek `uid`, 5-tuple, `ts`) plus the 39 **raw** features.
+
+---
+
+## Cloud Serving (AWS)
+
+```
+sensor (Zeek + FlowFeatureExtractor)            stateful ct_* windows live HERE,
+   |  flow-features/v1 messages                 not in Lambda
+   v
+SQS flow queue ──(3 failed receives)──> DLQ ──> alarm
+   |  batches of up to 100, partial-batch failure reporting
+   v
+scorer Lambda ── inference bundle (S3: models/<version>/bundle.json + model.ubj)
+   |   transform == training (parity-tested), one DMatrix per batch
+   |── every prediction ─> S3 data lake  predictions/dt=YYYY-MM-DD/*.jsonl.gz
+   |── metrics (EMF) ────> CloudWatch: FlowsScored, AlertsWritten, PredictedAttackRate…
+   └── non-Normal ≥ threshold ─> DynamoDB alerts (idempotent, per-flow TreeSHAP) ─> SNS
+                                       ^
+API Gateway HTTP API (IAM auth) ─> API Lambda: GET /alerts, GET /alerts/{id}, POST /feedback
+```
+
+- **Model release** — `python -m src.export_bundle` turns the training
+  artifacts into `models/bundles/<version>/` (native booster + JSON
+  transforms; no pickles leave the machine). `terraform apply` uploads it and
+  points the scorer at it; changing `model_version` is a release.
+- **Parity** — `tests/test_bundle_parity.py` checks the serving transform
+  against `preprocess.py` on the full test split and reproduces the recorded
+  macro F1 (0.734717) through the serving code path.
+- **Idempotency** — `alert_id = sha256(flow_id | model_version)[:32]`, written
+  with a conditional put; redelivered messages never duplicate alerts or emails.
+- **Explanations** — per-flow TreeSHAP from `Booster.predict(pred_contribs=True)`;
+  no `shap` dependency.
+- **End-to-end check** — `python scripts/e2e_check.py` sends held-out test
+  rows through the deployed queue and asserts the cloud alerts equal the
+  offline model's predictions.
+
+```bash
+python -m src.export_bundle
+cd infra && terraform init && terraform apply   # values in infra/terraform.tfvars (gitignored)
+python scripts/e2e_check.py --n 200
+```
+
+The API is IAM-authorised: sign requests with SigV4 (e.g. `awscurl --service execute-api`).
 
 ---
 
@@ -248,14 +293,19 @@ drift-anchor/
 |   +-- rebuild_split.py             # dedup -> conflict-drop -> stratified split
 |   +-- preprocess.py                # encode + scale; fits on train only
 |   +-- train_baseline.py            # XGBoost ablation ladder
+|   +-- export_bundle.py             # training artifacts -> serving bundle
+|   +-- contracts.py                 # versioned sensor->cloud message contract
+|   +-- inference/bundle.py          # serving transform + prediction (numpy + xgboost)
+|   +-- aws_lambda/
+|   |   +-- scorer.py                # SQS -> predictions, alerts, SNS, S3 log
+|   |   +-- api.py                   # alerts listing + analyst feedback
 |   +-- ingestion/
 |       +-- feature_extractor.py     # stateful Zeek->UNSW-NB15 feature mapping
 |       +-- zeek_parser.py           # Zeek conn.log TSV parser + pipeline
 |       +-- sqs_publisher.py         # local JSONL / SQS publisher
-+-- tests/
-    +-- test_feature_extractor.py    # 11 tests
-    +-- test_zeek_parser.py          # 8 tests
-    +-- test_sqs_publisher.py        # 10 tests
++-- infra/                           # Terraform: ingestion, scoring, serving, budget
++-- scripts/                         # Lambda layer build, end-to-end check
++-- tests/                           # unit, handler, contract, parity tests
 ```
 
 ## Reproducing

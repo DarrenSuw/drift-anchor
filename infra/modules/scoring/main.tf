@@ -1,23 +1,4 @@
-# ─── Placeholder Lambda zip ───────────────────────────────────────────────────
-data "archive_file" "scorer_stub" {
-  type        = "zip"
-  output_path = "${path.module}/scorer_stub.zip"
-
-  source {
-    filename = "handler.py"
-    content  = <<-PYTHON
-      import json, logging
-      logger = logging.getLogger()
-      logger.setLevel("INFO")
-      def lambda_handler(event, context):
-          logger.info(json.dumps(event))
-          return {"statusCode": 200, "body": "ok"}
-    PYTHON
-  }
-}
-
-# ─── S3 — model store ────────────────────────────────────────────────────────
-# Account ID in the bucket name ensures global uniqueness without random suffixes.
+# ─── S3 — model store (versioned releases) ───────────────────────────────────
 resource "aws_s3_bucket" "model_store" {
   bucket = "${var.prefix}-model-store-${var.aws_account_id}"
   tags   = var.common_tags
@@ -38,31 +19,58 @@ resource "aws_s3_bucket_public_access_block" "model_store" {
   restrict_public_buckets = true
 }
 
-# ─── DynamoDB — features table ───────────────────────────────────────────────
-resource "aws_dynamodb_table" "features" {
-  name         = "${var.prefix}-features"
-  billing_mode = "PAY_PER_REQUEST"
-  hash_key     = "flow_id"
-
-  attribute {
-    name = "flow_id"
-    type = "S"
-  }
-
-  ttl {
-    attribute_name = "expires_at"
-    enabled        = true
-  }
-
-  tags = var.common_tags
+# Model release: Terraform uploads the exported bundle (src/export_bundle.py).
+# Changing var.model_version publishes a new prefix and repoints the scorer.
+locals {
+  model_prefix = "models/${var.model_version}"
 }
 
-# ─── DynamoDB — alerts table ─────────────────────────────────────────────────
+resource "aws_s3_object" "bundle_files" {
+  for_each = toset(["bundle.json", "model.ubj"])
+
+  bucket = aws_s3_bucket.model_store.id
+  key    = "${local.model_prefix}/${each.key}"
+  source = "${var.bundle_dir}/${each.key}"
+  etag   = filemd5("${var.bundle_dir}/${each.key}")
+  tags   = var.common_tags
+}
+
+# ─── S3 — data lake (prediction log for drift analysis / retraining) ────────
+resource "aws_s3_bucket" "data" {
+  bucket = "${var.prefix}-data-${var.aws_account_id}"
+  tags   = var.common_tags
+}
+
+resource "aws_s3_bucket_public_access_block" "data" {
+  bucket                  = aws_s3_bucket.data.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "data" {
+  bucket = aws_s3_bucket.data.id
+
+  rule {
+    id     = "expire-predictions"
+    status = "Enabled"
+    filter {
+      prefix = "predictions/"
+    }
+    expiration {
+      days = var.prediction_retention_days
+    }
+  }
+}
+
+# ─── DynamoDB — alerts ───────────────────────────────────────────────────────
+# alert_id = sha256(flow_id|model_version)[:32] -> idempotent writes.
+# by-day GSI: newest-first listing for one UTC day via Query (no Scan).
 resource "aws_dynamodb_table" "alerts" {
   name         = "${var.prefix}-alerts"
   billing_mode = "PAY_PER_REQUEST"
   hash_key     = "alert_id"
-  range_key    = "timestamp"
 
   attribute {
     name = "alert_id"
@@ -70,19 +78,19 @@ resource "aws_dynamodb_table" "alerts" {
   }
 
   attribute {
-    name = "timestamp"
+    name = "day"
     type = "S"
   }
 
   attribute {
-    name = "severity"
-    type = "S"
+    name = "ts_ms"
+    type = "N"
   }
 
   global_secondary_index {
-    name            = "by-severity"
-    hash_key        = "severity"
-    range_key       = "timestamp"
+    name            = "by-day"
+    hash_key        = "day"
+    range_key       = "ts_ms"
     projection_type = "ALL"
   }
 
@@ -91,10 +99,14 @@ resource "aws_dynamodb_table" "alerts" {
     enabled        = true
   }
 
+  point_in_time_recovery {
+    enabled = false
+  }
+
   tags = var.common_tags
 }
 
-# ─── IAM ─────────────────────────────────────────────────────────────────────
+# ─── IAM — scorer ────────────────────────────────────────────────────────────
 data "aws_iam_policy_document" "lambda_assume_role" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -107,87 +119,100 @@ data "aws_iam_policy_document" "lambda_assume_role" {
 
 data "aws_iam_policy_document" "scorer" {
   statement {
-    sid     = "S3ModelRead"
-    actions = ["s3:GetObject"]
-    resources = [
-      aws_s3_bucket.model_store.arn,
-      "${aws_s3_bucket.model_store.arn}/*",
-    ]
+    sid       = "ReadModelBundle"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.model_store.arn}/${local.model_prefix}/*"]
   }
 
   statement {
-    sid       = "DynamoDBReadFeatures"
-    actions   = ["dynamodb:GetItem", "dynamodb:Scan"]
-    resources = [aws_dynamodb_table.features.arn]
+    sid       = "WritePredictionLog"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.data.arn}/predictions/*"]
   }
 
   statement {
-    sid       = "DynamoDBWriteAlerts"
-    actions   = ["dynamodb:PutItem", "dynamodb:Scan"] # Scan: GET /alerts (bounded page)
+    sid       = "ConsumeFlowQueue"
+    actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+    resources = [var.queue_arn]
+  }
+
+  statement {
+    sid       = "WriteAlerts"
+    actions   = ["dynamodb:PutItem"]
     resources = [aws_dynamodb_table.alerts.arn]
   }
 
   statement {
-    sid       = "SNSPublish"
+    sid       = "NotifyAlerts"
     actions   = ["sns:Publish"]
     resources = [var.alerts_topic_arn]
   }
 
   statement {
-    sid = "CloudWatchLogs"
-    actions = [
-      "logs:CreateLogGroup",
-      "logs:CreateLogStream",
-      "logs:PutLogEvents",
-    ]
-    resources = ["arn:aws:logs:*:*:*"]
+    sid       = "Logs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.scorer.arn}:*"]
   }
 }
 
 resource "aws_iam_role" "scorer" {
   name               = "${var.prefix}-scorer-role"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
+  tags               = var.common_tags
+}
 
-  inline_policy {
-    name   = "scorer-policy"
-    policy = data.aws_iam_policy_document.scorer.json
-  }
-
-  tags = var.common_tags
+resource "aws_iam_role_policy" "scorer" {
+  name   = "scorer-policy"
+  role   = aws_iam_role.scorer.id
+  policy = data.aws_iam_policy_document.scorer.json
 }
 
 # ─── Lambda — scorer ─────────────────────────────────────────────────────────
+resource "aws_cloudwatch_log_group" "scorer" {
+  name              = "/aws/lambda/${var.prefix}-scorer"
+  retention_in_days = var.log_retention_days
+  tags              = var.common_tags
+}
+
 resource "aws_lambda_function" "scorer" {
   function_name    = "${var.prefix}-scorer"
   runtime          = "python3.12"
-  handler          = "handler.lambda_handler"
-  filename         = data.archive_file.scorer_stub.output_path
-  source_code_hash = data.archive_file.scorer_stub.output_base64sha256
+  handler          = "aws_lambda.scorer.lambda_handler"
+  filename         = var.lambda_zip_path
+  source_code_hash = var.lambda_zip_hash
 
-  # 60s timeout to absorb cold-start model load from S3
-  timeout     = 60
-  memory_size = 512
+  # Cold start downloads + parses a ~60 MB booster; more memory = more CPU.
+  timeout     = var.scorer_timeout_seconds
+  memory_size = 1024
   role        = aws_iam_role.scorer.arn
   layers      = [var.ml_layer_arn]
 
   environment {
     variables = {
       MODEL_BUCKET    = aws_s3_bucket.model_store.bucket
-      MODEL_KEY       = "models/xgboost_baseline_v1.ubj"
-      FEATURES_TABLE  = aws_dynamodb_table.features.name
+      MODEL_PREFIX    = local.model_prefix
+      DATA_BUCKET     = aws_s3_bucket.data.bucket
       ALERTS_TABLE    = aws_dynamodb_table.alerts.name
       SNS_TOPIC_ARN   = var.alerts_topic_arn
+      ALERT_THRESHOLD = tostring(var.alert_threshold)
       LOG_LEVEL       = "INFO"
-      ALERT_THRESHOLD = "0.70"
     }
   }
 
-  # Real handler code is deployed by scripts/build_function.ps1, not by
-  # Terraform. Without this, an apply could push the stub back over it.
-  # Remove once Terraform packages the real code itself (P1).
-  lifecycle {
-    ignore_changes = [filename, source_code_hash]
-  }
-
   tags = var.common_tags
+
+  depends_on = [aws_cloudwatch_log_group.scorer, aws_iam_role_policy.scorer, aws_s3_object.bundle_files]
+}
+
+resource "aws_lambda_event_source_mapping" "flow_queue" {
+  event_source_arn                   = var.queue_arn
+  function_name                      = aws_lambda_function.scorer.arn
+  batch_size                         = 100
+  maximum_batching_window_in_seconds = 5
+  function_response_types            = ["ReportBatchItemFailures"]
+
+  scaling_config {
+    # Caps concurrent scorers (and cold starts / spend) under a flood.
+    maximum_concurrency = var.scorer_max_concurrency
+  }
 }

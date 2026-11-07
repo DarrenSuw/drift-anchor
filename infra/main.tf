@@ -50,39 +50,66 @@ resource "aws_sns_topic" "alerts" {
 }
 
 # ─── Module calls ─────────────────────────────────────────────────────────────
-# Order: scoring first (outputs features_table_arn/name needed by ingestion;
-# outputs scorer_arn/scorer_function_name needed by serving).
+# Data flow: sensor -> ingestion (SQS + DLQ) -> scoring (scorer Lambda,
+# alerts table, prediction log, model bundle) -> serving (IAM-authorised API
+# for alerts/feedback, alarms).
 
-module "scoring" {
-  source = "./modules/scoring"
-
-  prefix           = local.prefix
-  aws_account_id   = var.aws_account_id
-  alerts_topic_arn = aws_sns_topic.alerts.arn
-  common_tags      = local.common_tags
-  ml_layer_arn     = var.ml_layer_arn
+locals {
+  scorer_timeout_seconds = 60
 }
 
 module "ingestion" {
   source = "./modules/ingestion"
 
-  prefix              = local.prefix
-  features_table_arn  = module.scoring.features_table_arn
-  features_table_name = module.scoring.features_table_name
-  common_tags         = local.common_tags
-  ml_layer_arn        = var.ml_layer_arn
+  prefix                   = local.prefix
+  consumer_timeout_seconds = local.scorer_timeout_seconds
+  common_tags              = local.common_tags
+}
+
+module "scoring" {
+  source = "./modules/scoring"
+
+  prefix                    = local.prefix
+  aws_account_id            = var.aws_account_id
+  alerts_topic_arn          = aws_sns_topic.alerts.arn
+  queue_arn                 = module.ingestion.queue_arn
+  ml_layer_arn              = var.ml_layer_arn
+  lambda_zip_path           = local.lambda_zip_path
+  lambda_zip_hash           = local.lambda_zip_hash
+  model_version             = var.model_version
+  bundle_dir                = "${path.root}/../models/bundles/${var.model_version}"
+  alert_threshold           = var.alert_threshold
+  scorer_timeout_seconds    = local.scorer_timeout_seconds
+  scorer_max_concurrency    = var.scorer_max_concurrency
+  prediction_retention_days = var.prediction_retention_days
+  log_retention_days        = var.log_retention_days
+  common_tags               = local.common_tags
 }
 
 module "serving" {
   source = "./modules/serving"
 
-  prefix               = local.prefix
-  scorer_arn           = module.scoring.scorer_arn
-  scorer_function_name = module.scoring.scorer_function_name
-  sns_topic_arn        = aws_sns_topic.alerts.arn
-  sns_topic_name       = aws_sns_topic.alerts.name
-  alert_email          = var.alert_email
-  throttle_rate_limit  = var.api_throttle_rate_limit
-  throttle_burst_limit = var.api_throttle_burst_limit
-  common_tags          = local.common_tags
+  prefix                      = local.prefix
+  lambda_zip_path             = local.lambda_zip_path
+  lambda_zip_hash             = local.lambda_zip_hash
+  alerts_table_name           = module.scoring.alerts_table_name
+  alerts_table_arn            = module.scoring.alerts_table_arn
+  scorer_function_name        = module.scoring.scorer_function_name
+  dlq_name                    = module.ingestion.dlq_name
+  model_version               = var.model_version
+  attack_rate_alarm_threshold = var.attack_rate_alarm_threshold
+  sns_topic_arn               = aws_sns_topic.alerts.arn
+  sns_topic_name              = aws_sns_topic.alerts.name
+  alert_email                 = var.alert_email
+  throttle_rate_limit         = var.api_throttle_rate_limit
+  throttle_burst_limit        = var.api_throttle_burst_limit
+  log_retention_days          = var.log_retention_days
+  common_tags                 = local.common_tags
+}
+
+# The scorer's log group already exists (Lambda auto-created it). Adopt it
+# so Terraform can set retention instead of failing on "already exists".
+import {
+  to = module.scoring.aws_cloudwatch_log_group.scorer
+  id = "/aws/lambda/${local.prefix}-scorer"
 }

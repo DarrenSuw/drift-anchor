@@ -47,12 +47,12 @@ from src.config import (
     BINARY_TARGET_COL,
     RANDOM_SEED,
     ENCODER_PATH,
+    CAT_ENCODER_PATH,
+    STATE_ENCODER_PATH,
     SCALER_PATH,
 )
 
 # ─── Additional artifact paths ────────────────────────────────────────────────
-CAT_ENCODER_PATH   = MODELS_DIR / "cat_encoder_v1.pkl"
-STATE_ENCODER_PATH = MODELS_DIR / "state_encoder_v1.pkl"
 CLASS_WEIGHTS_PATH = RESULTS_DIR / "class_weights.json"
 
 
