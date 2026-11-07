@@ -10,6 +10,7 @@ os.environ.setdefault("AWS_DEFAULT_REGION", "ap-southeast-1")
 
 from src.config import ATTACK_CATEGORIES, BASELINE_FEATURES  # noqa: E402
 
+THRESHOLD = 0.5
 CATEGORICAL = {"proto": ["tcp", "udp"], "service": ["-", "http"], "state": ["FIN", "INT"]}
 
 
@@ -40,13 +41,27 @@ def tiny_bundle_dir(tmp_path_factory):
     out = tmp_path_factory.mktemp("bundle")
     booster.save_model(str(out / "model.ubj"))
     (out / "bundle.json").write_text(json.dumps({
-        "schema": "drift-anchor/inference-bundle/v1",
+        "schema": "drift-anchor/inference-bundle/v2",
         "version": "test-v1",
         "feature_names": BASELINE_FEATURES,
         "class_names": ATTACK_CATEGORIES,
         "categorical": CATEGORICAL,
         "scaler": {"columns": ["dur"], "center": [0.0], "scale": [1.0]},
         "best_iteration": 29,
+        "decision": {
+            "benign_class": "Normal",
+            "threshold": THRESHOLD,
+            "calibration": {"x": [0.0, 1.0], "y": [0.0, 1.0]},
+        },
+        "reference": {
+            "features": {
+                "dur": {"type": "numeric", "edges": [0.25, 0.5, 0.75],
+                        "proportions": [0.25, 0.25, 0.25, 0.25]},
+                "proto": {"type": "categorical", "categories": ["tcp", "udp"],
+                          "proportions": [0.5, 0.5, 0.0]},
+            },
+            "attack_score": {"type": "numeric", "edges": [0.5], "proportions": [0.5, 0.5]},
+        },
         "metadata": {},
     }))
     return out

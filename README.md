@@ -1,8 +1,27 @@
 # drift-anchor
 
-Network intrusion detection pipeline built on the UNSW-NB15 dataset.
-Covers data cleaning, XGBoost baseline training, and a Zeek ingestion layer
-that can publish feature vectors to SQS or a local JSONL file.
+Network intrusion detection on UNSW-NB15: an XGBoost model trained only on
+features a Zeek sensor can actually reproduce, served on an AWS serverless
+pipeline (SQS → Lambda → DynamoDB/S3, IAM-authorised API, daily drift
+monitoring), deployed by Terraform through GitHub Actions OIDC, and sized to
+stay inside the AWS always-free tier.
+
+**Headline (test split, untouched until the end; every choice made on validation):**
+
+| | Value |
+|---|---|
+| Served model | `L6_live` — 21 Zeek-reproducible features |
+| Detection rate at the deployed threshold | **77.6%** (95% CI 76.7–78.4%) |
+| Benign false-positive rate (target 1% on val) | **1.09%** → 10,941 alerts per 1M benign flows |
+| Same model at 0.1% FPR target | 59.4% detection, 1,485 alerts per 1M benign flows |
+| Full 39-feature L0 model at the same FPR | 77.9% (CI overlaps) — needs 18 features the sensor cannot produce |
+| Attack-score calibration (ECE, test) | 0.053 raw → 0.004 isotonic |
+
+The finding that shaped the deployment: once alerts are thresholded on
+`1 - P(Normal)` at a fixed benign FPR, the unreproducible Argus features (TTL,
+TCP window, jitter, RTT, loss, ISNs, HTTP/FTP joins) add nothing measurable.
+The paper-style L0 number is not worth the train/serve skew. Full report:
+[`results/EVALUATION.md`](results/EVALUATION.md).
 
 ---
 
@@ -74,28 +93,50 @@ Source: `src/rebuild_split.py`. Outputs written to `data/processed/`. Original C
 
 ---
 
-## Baseline Model & Ablation
+## Model Evaluation (v2)
 
-**Model:** XGBoost multiclass (`multi:softprob`), trained on CPU with
-inverse-frequency class weights capped at 10x (Worms uncapped weight: 95x;
-capping was proactive — subsequent testing showed it had negligible effect on
-val mlogloss). Convergence achieved via `lr=0.05`, `n_estimators=3000`, early
-stopping on val `mlogloss` with `early_stopping_rounds=50`. All 6 ablation
-levels converged cleanly (early stopping fired between iterations 1,868 and
-2,274 — well below the 3,000 ceiling).
+`python -m src.train_select` trains every ablation level with the same
+hyperparameters (XGBoost `multi:softprob`, lr 0.05, depth 6, early stopping
+on val `mlogloss`, class weights capped at 10x), then:
 
-**Headline (L0_full, all 39 features):**
+1. **Selects on validation only** — the deployable level is the one with the
+   best validation detection rate at 1% benign FPR, among levels the sensor
+   can produce (`config.SERVABLE_LEVELS`). v1 (`train_baseline.py`) picked its
+   "best" model by *test* macro F1; that is fixed.
+2. **Alerts on a binary score** — `attack_score = 1 - P(Normal)`; the
+   threshold is the one at which 1% of validation benign flows alert. The
+   attack type is the argmax over attack classes. v1 alerted on argmax
+   (FPR(Normal) 12.75% = 127,500 false alerts per 1M benign flows).
+3. **Calibrates** the score with isotonic regression fitted on validation;
+   alerts report the calibrated `P(attack)` as `confidence`.
+4. **Reports test once**, with bootstrap CIs and alerts per 1M benign flows.
 
-| Metric | Value |
-|---|---|
-| Macro F1 | 0.7347 |
-| Weighted F1 | 0.8680 |
-| FPR(Normal) | 12.75% |
-| Accuracy | 86.4% |
+| Level | Servable | Features | Detection @ val-chosen 1% FPR | Test FPR | Macro F1 |
+|---|:-:|--:|--:|--:|--:|
+| L0_full | no | 39 | 77.9% | 1.12% | 0.7347 |
+| **L6_live** | **yes** | 21 | **77.6%** | 1.09% | 0.7075 |
+| L4_no_worms_giveaways | no | 34 | 77.5% | 1.19% | 0.6913 |
+| L5_no_ttl_proxies | no | 33 | 77.1% | 1.11% | 0.6907 |
+| L1_no_ct | no | 29 | 69.6% | 1.10% | 0.6855 |
+| L2_no_ct_no_artifacts | no | 25 | 69.6% | 1.11% | 0.6645 |
+| L3_conn_native | yes | 11 | 68.8% | 1.06% | 0.6503 |
 
-Source: `src/train_baseline.py`, metrics saved to `results/metrics_baseline_v1.json`.
+`L6_live` = conn-native counts/bytes/rates, `sinpkt`/`dinpkt`, `proto`,
+`service`, `state`, and the seven address/port/service `ct_*` windows. The
+`ct_*` windows are worth ~8 points of detection (L3 → L6); everything else
+L0 adds is within noise at the operating point.
 
-### Ablation ladder
+Caveats: one 2015 lab capture; rare classes have tens of test rows; Worms is a
+simulator fingerprint (below). Cross-network generalisation is unmeasured —
+the drift monitor is how it surfaces in production.
+
+## v1 Ablation Findings (argmax decision, kept for history)
+
+Numbers below are from `src/train_baseline.py` (argmax decision; its
+model choice used the test split, which v2 corrects). The ct_* and Worms
+findings still hold.
+
+### Ablation ladder (v1)
 
 | Level | Features | Macro F1 | FPR(Normal) | Worms F1* | Converged |
 |---|---|---|---|---|---|
@@ -146,21 +187,10 @@ Worms traffic from a single tool with fixed parameters. Evidence:
 not the model's ability to generalise to real worm traffic. It is excluded from
 headline metrics and should not appear in capability claims.
 
-### Production floor
-
-L3_conn_native (11 features, all directly available from Zeek conn.log without
-custom scripts) achieves macro F1 = 0.6503 and FPR(Normal) = 20.8%. The 8.4pp
-gap between L3 and L0, and the near-total loss of Shellcode detection, motivates
-the ct_* reconstruction in the ingestion layer.
 
 ---
 
-## Ingestion Layer (Phase 2)
-
-Connects a live Zeek sensor to the trained model. All code is in `src/ingestion/`.
-Importable and testable without Zeek, AWS, or any network dependency. 29 unit tests pass locally.
-
-### Architecture
+## Ingestion Layer (sensor side)
 
 ```
 Zeek conn.log  ->  zeek_parser.py  ->  feature_extractor.py  ->  sqs_publisher.py
@@ -168,55 +198,29 @@ Zeek conn.log  ->  zeek_parser.py  ->  feature_extractor.py  ->  sqs_publisher.p
 ```
 
 **`zeek_parser.py`** reads the Zeek TSV header block to discover the field list,
-separator, and unset/empty tokens dynamically. Yields one parsed dict per data
-row. Single-row parse errors are logged and skipped without crashing the stream.
-`service='-'` is preserved as-is (valid UNSW-NB15 category, not an unset token).
+separator, and unset/empty tokens dynamically. Single-row parse errors are
+logged and skipped. `service='-'` is preserved (a valid UNSW-NB15 category).
 
-**`feature_extractor.py`** — `FlowFeatureExtractor.extract(zeek_row)` maps Zeek
-fields to the UNSW-NB15 schema and computes ct_* counts from sliding
-`deque(maxlen=100)` windows, one deque per grouping key. Counts are taken
-*before* appending the current flow, matching Argus behaviour.
+**`feature_extractor.py`** maps Zeek fields to the UNSW-NB15 schema. Every
+formula was checked against the raw CSVs rather than taken from docs:
 
-**`sqs_publisher.py`** — `SQSPublisher` reads `DRIFT_ANCHOR_ENV` at init.
-Local mode appends JSON lines to a JSONL file. AWS mode sends in batches of
-up to 10 messages via boto3. `float('inf')` and `nan` are replaced with `null`
-before serialisation. `boto3` is never imported at module level.
+| Feature | Verified definition (median ratio vs data = 1.000) |
+|---|---|
+| `sbytes`, `dbytes` | IP-level bytes (TCP SYN-only flows are ≥ 40 B) → Zeek `orig_ip_bytes` / `resp_ip_bytes` |
+| `smean`, `dmean` | bytes / packets (exact) |
+| `sload`, `dload` | `(bytes − mean) · 8 / dur` |
+| `sinpkt`, `dinpkt` | `dur · 1000 / (pkts − 1)` milliseconds |
+| `ct_*` | flows matching the key among the **last 100 flows globally**, current flow included (data: min 1, max < 100) |
+| `state` | non-TCP: `CON` with a reply, `INT` without; TCP: `FIN` / `CON` / `REQ` (no reply) / `RST` from Zeek `conn_state` |
 
-### Known gaps (zero-filled features)
+The previous extractor used per-key windows with no time bound, excluded
+the current flow, used payload bytes, `bytes·8/dur`, and `dur/pkts` in
+seconds — every one of those skewed the served inputs.
 
-13 features cannot be computed from Zeek conn.log alone and default to 0.
-Distribution shift is expected for all of them in production. Each is documented
-with a `ZEEK_GAP` comment in `feature_extractor.py`.
-
-| Feature(s) | Gap | Mitigation path |
-|---|---|---|
-| `sttl`, `dttl` | Requires packet-level capture | Zeek packet filter or custom script; also a confirmed Worms simulation artifact |
-| `sloss`, `dloss` | Retransmit/drop counts not in conn.log | Zeek `weird.log` or custom packet-counting script |
-| `swin`, `dwin` | TCP window size not in conn.log by default | Zeek `conn-add-header` script or packet hook |
-| `sjit`, `djit` | Jitter requires per-packet timestamps | Custom Zeek script with packet-level hooks |
-| `tcprtt` | Round-trip time not in default conn.log | Custom Zeek script |
-| `synack`, `ackdat` | TCP handshake timing not in conn.log | Custom Zeek script |
-| `stcpb`, `dtcpb` | TCP ISN (random by RFC 6528) | Included for paper parity only; no production value |
-| `trans_depth` | HTTP pipeline depth | Zeek `http.log` join on `uid` |
-| `response_body_len` | HTTP response body size | Zeek `http.log` join on `uid` |
-
-### Known approximations
-
-| Feature | Training semantics | Live approximation |
-|---|---|---|
-| `sload`, `dload` | Argus: bits/sec from IP-level byte counts | `sbytes*8/dur`, `dbytes*8/dur` (application bytes) |
-| `sinpkt`, `dinpkt` | Argus: mean interpacket arrival in ms | `dur/pkts` in seconds |
-| `state` | Argus state machine vocabulary | Mapped from Zeek `conn_state` via `ZEEK_STATE_MAP`; multiple Zeek states collapse to the same Argus token |
-
-### ct_state_ttl zero-TTL collapse
-
-`ct_state_ttl` is keyed on `(state, sttl, dttl)`. Since `sttl` and `dttl`
-both default to 0 in the Zeek conn.log path (ZEEK_GAP), the effective key
-becomes `(state, 0, 0)` for every flow. All flows with the same mapped Argus
-state collapse into one bucket, regardless of their actual TTL. This differs
-from training data where different TTL values produced distinct buckets. A
-`UserWarning` is emitted once at extractor initialisation. To restore per-TTL
-semantics, enrich `zeek_row` with `sttl`/`dttl` from packet-level Zeek scripts.
+Zero-filled (no conn.log equivalent; never used by `L6_live`): `sttl`, `dttl`,
+`sloss`, `dloss`, `swin`, `dwin`, `sjit`, `djit`, `tcprtt`, `synack`, `ackdat`,
+`stcpb`, `dtcpb`, `trans_depth`, `response_body_len`, `ct_state_ttl`,
+`ct_ftp_cmd`, `ct_flw_http_mthd` (`feature_extractor.ZEEK_GAP_FEATURES`).
 
 ### Environment-switched publisher
 
@@ -232,6 +236,7 @@ Each published message follows the versioned `drift-anchor/flow-features/v1`
 contract in [`src/contracts.py`](src/contracts.py): connection identity
 (`flow_id` from the Zeek `uid`, 5-tuple, `ts`) plus the 39 **raw** features.
 
+
 ---
 
 ## Cloud Serving (AWS)
@@ -240,46 +245,98 @@ contract in [`src/contracts.py`](src/contracts.py): connection identity
 sensor (Zeek + FlowFeatureExtractor)            stateful ct_* windows live HERE,
    |  flow-features/v1 messages                 not in Lambda
    v
-SQS flow queue ──(3 failed receives)──> DLQ ──> alarm
-   |  batches of up to 100, partial-batch failure reporting
-   v
-scorer Lambda ── inference bundle (S3: models/<version>/bundle.json + model.ubj)
-   |   transform == training (parity-tested), one DMatrix per batch
-   |── every prediction ─> S3 data lake  predictions/dt=YYYY-MM-DD/*.jsonl.gz
-   |── metrics (EMF) ────> CloudWatch: FlowsScored, AlertsWritten, PredictedAttackRate…
-   └── non-Normal ≥ threshold ─> DynamoDB alerts (idempotent, per-flow TreeSHAP) ─> SNS
-                                       ^
-API Gateway HTTP API (IAM auth) ─> API Lambda: GET /alerts, GET /alerts/{id}, POST /feedback
+SQS flow queue ──(3 failed receives)──> DLQ ──> alarm ─┐
+   |  batches of up to 100, partial-batch failures      │
+   v                                                    │
+scorer Lambda ── bundle (S3 models/<version>/: model.ubj + bundle.json
+   |              = features, transforms, threshold, calibration, drift reference)
+   |── every prediction ─> S3  predictions/dt=YYYY-MM-DD/*.jsonl.gz
+   |── EMF metrics ──────> CloudWatch: FlowsScored, AlertsWritten, AlertRate ─> alarm ─┤
+   └── attack_score ≥ threshold ─> DynamoDB alerts (idempotent, TreeSHAP) ─> SNS       │
+                                     ^           │                                     │
+API Gateway HTTP API (IAM) ─> API Lambda: GET /alerts, GET /alerts/{id}, POST /feedback │
+                                                 │ verdicts                            │
+EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs training,   │
+                                 feedback precision ─> S3 reports/drift/ ─> alarm ────┤
+                                                                                       v
+                                                       ops SNS topic -> owner email
 ```
 
-- **Model release** — `python -m src.export_bundle` turns the training
-  artifacts into `models/bundles/<version>/` (native booster + JSON
-  transforms; no pickles leave the machine). `terraform apply` uploads it and
-  points the scorer at it; changing `model_version` is a release.
-- **Parity** — `tests/test_bundle_parity.py` checks the serving transform
-  against `preprocess.py` on the full test split and reproduces the recorded
-  macro F1 (0.734717) through the serving code path.
-- **Idempotency** — `alert_id = sha256(flow_id | model_version)[:32]`, written
-  with a conditional put; redelivered messages never duplicate alerts or emails.
-- **Explanations** — per-flow TreeSHAP from `Booster.predict(pred_contribs=True)`;
-  no `shap` dependency.
-- **End-to-end check** — `python scripts/e2e_check.py` sends held-out test
-  rows through the deployed queue and asserts the cloud alerts equal the
-  offline model's predictions.
+- **Model release is data, not infra** — `src.export_bundle` writes
+  `models/bundles/<version>/`; `scripts/release_model.py` validates it with the
+  serving code and uploads it (immutable versions, sha256 in metadata).
+  Terraform only points `model_version` at a release and fails the plan if
+  it does not exist.
+- **Parity** — `tests/test_bundle_parity.py` reproduces the recorded test
+  detection rate, FPR and macro F1 exactly through the serving code path;
+  `scripts/e2e_check.py` asserts the deployed alerts equal offline predictions.
+- **Decision travels with the model** — threshold and calibration are in
+  `bundle.json`, so a model and its operating point can never be mismatched.
+- **Idempotency** — `alert_id = sha256(flow_id | model_version)[:32]` with a
+  conditional put; redelivery never duplicates alerts or notifications.
+- **Explanations** — per-flow TreeSHAP on the benign-class margin (features
+  pushing the flow *away from benign*), from native XGBoost.
+- **Drift** — daily PSI of every served feature and of the attack score
+  against the training reference stored in the bundle, plus observed precision
+  from analyst feedback. `MaxFeaturePSI > 0.25` alarms.
+- **Version guard** — the layer's XGBoost must be ≥ the export version (an
+  older 3.0.x silently drops the per-class `base_score`; e2e caught it).
+
+### Infrastructure and delivery
+
+Two Terraform stacks, state in S3 with native locking (`use_lockfile`):
+
+| Stack | Applied by | Owns |
+|---|---|---|
+| `infra/bootstrap` | admin, once | state bucket, budget, ops topic, GitHub OIDC provider, plan/deploy roles, permissions boundary, API-invoke policy |
+| `infra` | GitHub Actions | queue, scorer, alerts table, data lake, API, alarms, drift job |
+
+CI (`.github/workflows/ci.yml`): tests + `terraform validate` on every push;
+on pull requests a **read-only** OIDC role posts `terraform plan` to the job
+summary; on `main` the deploy role applies behind the `production`
+environment. No AWS keys are stored in GitHub. The deploy role can create
+IAM roles only named `drift-anchor-*` *and* carrying the workload permissions
+boundary, cannot touch its own roles, the boundary, the budget or the state
+bucket.
+
+### Cost: designed for $0
+
+| Resource | Always-free allowance | This project |
+|---|---|---|
+| Lambda | 1M requests, 400k GB-s / month | scorer, API, daily drift job |
+| SQS | 1M requests / month | idle long-polling ≈ 650k / month; `pipeline_enabled = false` stops it |
+| DynamoDB on-demand | 25 GB storage; pay per request | $0 idle; alerts expire after 30 days (TTL) |
+| CloudWatch | 10 custom metrics, 10 alarms, 5 GB logs | 8 metrics, 4 alarms, 14-day log retention |
+| SNS | 1M publishes, 1,000 emails | alerts + ops alarms |
+| EventBridge Scheduler | 14M invocations / month | 30 |
+| S3 | — (12-month tier only) | ~70 MB model + small logs ≈ $0.002/month; old model versions expire after 30 days, predictions after 90 |
+| API Gateway HTTP API | 12-month tier only | $0 idle; IAM auth + 5 rps throttle |
+
+The budget emails at the **first 1%** ($0.10) of $10 actual spend, then 50%,
+100% and forecast 100%. To go fully idle: `terraform apply -var pipeline_enabled=false`.
+
+### Runbook
 
 ```bash
-python scripts/build_layer.py --publish --s3-bucket <model bucket>   # numpy + xgboost-cpu, no Docker
-python -m src.export_bundle
-cd infra && terraform init && terraform apply   # values in infra/terraform.tfvars (gitignored)
+# one-time account bootstrap (admin credentials)
+aws s3api create-bucket --bucket drift-anchor-tfstate-<account> \
+  --region ap-southeast-1 --create-bucket-configuration LocationConstraint=ap-southeast-1
+cd infra/bootstrap && terraform init && terraform apply   # owner_email in terraform.tfvars
+# confirm the SNS subscription email for the ops topic
+
+# model release
+python scripts/build_layer.py --publish --s3-bucket <model bucket>   # only when deps change
+python -m src.train_select && python -m src.report_eval
+python -m src.export_bundle --version xgb-live-v2
+python scripts/release_model.py --version xgb-live-v2
+
+# app stack (normally CI on merge to main)
+cd infra && terraform init && terraform apply
 python scripts/e2e_check.py --n 200
+aws lambda invoke --function-name drift-anchor-drift --payload '{"day":"YYYY-MM-DD"}' \
+  --cli-binary-format raw-in-base64-out out.json
+awscurl --service execute-api --region ap-southeast-1 "$(terraform output -raw api_url)alerts"
 ```
-
-The layer's XGBoost must be at least the version that exported the bundle
-(`bundle.json` records it; the scorer refuses to load otherwise). An older
-3.0.x runtime silently drops the per-class `base_score` vector and shifts
-every probability — the end-to-end check caught exactly that.
-
-The API is IAM-authorised: sign requests with SigV4 (e.g. `awscurl --service execute-api`).
 
 ---
 
@@ -287,57 +344,41 @@ The API is IAM-authorised: sign requests with SigV4 (e.g. `awscurl --service exe
 
 ```
 drift-anchor/
-+-- data/
-|   +-- UNSW_NB15_training-set.csv   # original, never modified
-|   +-- UNSW_NB15_testing-set.csv    # original, never modified
-|   +-- processed/                   # rebuild_split.py outputs
-+-- models/                          # encoder, scaler, trained model
-+-- results/                         # audit_v2.json, metrics JSON, confusion CSVs
++-- data/                            # original CSVs (never modified) + processed/
++-- models/                          # encoders, scaler, levels/<level>.ubj, bundles/<version>/
++-- results/                         # EVALUATION.md, eval_v2.json, v1 metrics, audits
 +-- src/
-|   +-- config.py                    # single source of truth: paths, features, ladder
-|   +-- data_audit.py                # read-only audit; saves results/audit_v2.json
-|   +-- rebuild_split.py             # dedup -> conflict-drop -> stratified split
-|   +-- preprocess.py                # encode + scale; fits on train only
-|   +-- train_baseline.py            # XGBoost ablation ladder
-|   +-- export_bundle.py             # training artifacts -> serving bundle
+|   +-- config.py                    # paths, feature tiers, ablation ladder, LIVE_FEATURES
+|   +-- data_audit.py / rebuild_split.py / preprocess.py
+|   +-- train_select.py              # v2: train all levels, select+threshold+calibrate on val
+|   +-- report_eval.py               # eval_v2.json -> results/EVALUATION.md
+|   +-- train_baseline.py            # v1 ablation (history; Worms fingerprint analysis)
+|   +-- export_bundle.py             # level -> serving bundle (+ decision, drift reference)
 |   +-- contracts.py                 # versioned sensor->cloud message contract
-|   +-- inference/bundle.py          # serving transform + prediction (numpy + xgboost)
+|   +-- inference/bundle.py          # serving transform, prediction, decision, SHAP
+|   +-- inference/drift.py           # PSI references and scoring
 |   +-- aws_lambda/
-|   |   +-- scorer.py                # SQS -> predictions, alerts, SNS, S3 log
+|   |   +-- scorer.py                # SQS -> predictions, alerts, SNS, S3 log, metrics
 |   |   +-- api.py                   # alerts listing + analyst feedback
-|   +-- ingestion/
-|       +-- feature_extractor.py     # stateful Zeek->UNSW-NB15 feature mapping
-|       +-- zeek_parser.py           # Zeek conn.log TSV parser + pipeline
-|       +-- sqs_publisher.py         # local JSONL / SQS publisher
-+-- infra/                           # Terraform: ingestion, scoring, serving, budget
-+-- scripts/                         # Lambda layer build, end-to-end check
-+-- tests/                           # unit, handler, contract, parity tests
+|   |   +-- drift.py                 # daily drift + feedback-precision report
+|   +-- ingestion/                   # Zeek parser, feature extractor, SQS publisher
++-- infra/
+|   +-- bootstrap/                   # admin stack: state, budget, OIDC roles, boundary
+|   +-- modules/{ingestion,scoring,serving,monitoring}
++-- scripts/                         # build_layer, release_model, e2e_check
++-- tests/                           # unit, handler, contract, drift, parity tests
 ```
 
 ## Reproducing
 
 ```bash
-# 0. Install pinned dependencies (Python 3.12)
-pip install -r requirements.txt
-
-# 1. Clean and re-split the data
-python -m src.rebuild_split
-
-# 2. Encode and scale features
-python -m src.preprocess
-
-# 3. Train all 6 ablation levels (~6 min on CPU)
-python -m src.train_baseline
-
-# 4. Run the ingestion layer locally against a synthetic conn.log
-python -m src.ingestion.zeek_parser
-python -m src.ingestion.sqs_publisher
-
-# 5. Run tests
-python -m pytest tests/ -W ignore::UserWarning
+pip install -r requirements.txt          # Python 3.12, exact pins
+python -m src.rebuild_split              # clean + re-split
+python -m src.preprocess                 # encode + scale (fit on train only)
+python -m src.train_select               # ~10 min on CPU: all levels, honest selection
+python -m src.report_eval                # results/EVALUATION.md
+python -m pytest -q                      # parity tests run when artifacts exist
 ```
 
-**Requirements:** Python 3.12. Exact pins are in `requirements.txt` (research,
-local dev, CI) and `requirements-lambda.txt` (Lambda layer). `boto3` is only
-needed for `DRIFT_ANCHOR_ENV=aws`. Step 3 only compares saved results while
-`COMPARE_LEVELS = True` in `src/train_baseline.py`.
+`requirements-lambda.txt` pins the Lambda layer (numpy + xgboost-cpu). `boto3`
+is only needed for AWS mode on the sensor.

@@ -8,6 +8,13 @@ on:
 permissions:
   contents: read
 
+env:
+  AWS_REGION: ap-southeast-1
+  TF_VERSION: "1.16.4"
+  # OIDC roles from infra/bootstrap; no AWS keys are stored in GitHub.
+  PLAN_ROLE: arn:aws:iam::123456789012:role/drift-anchor-gha-plan
+  DEPLOY_ROLE: arn:aws:iam::123456789012:role/drift-anchor-gha-deploy
+
 jobs:
   python:
     runs-on: ubuntu-latest
@@ -20,7 +27,7 @@ jobs:
           cache-dependency-path: requirements.txt
       - run: pip install -r requirements.txt
       - name: Compile all sources
-        run: python -m compileall -q src tests
+        run: python -m compileall -q src tests scripts
       - name: Tests
         env:
           AWS_DEFAULT_REGION: ap-southeast-1
@@ -28,14 +35,61 @@ jobs:
 
   terraform:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: infra
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: "1.16.4"
-      - run: terraform fmt -check -recursive
-      - run: terraform init -backend=false -input=false
-      - run: terraform validate
+          terraform_version: ${{ env.TF_VERSION }}
+      - run: terraform fmt -check -recursive infra
+      - run: terraform -chdir=infra init -backend=false -input=false && terraform -chdir=infra validate
+      - run: terraform -chdir=infra/bootstrap init -backend=false -input=false && terraform -chdir=infra/bootstrap validate
+
+  # Pull requests from this repo: show what would change (read-only role).
+  plan:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [python, terraform]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.PLAN_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - run: terraform -chdir=infra init -input=false
+      - name: Plan
+        run: |
+          terraform -chdir=infra plan -input=false -lock=false -no-color -out=tfplan | tee plan.txt
+          { echo '## Terraform plan'; echo '```'; tail -c 60000 plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  # main: apply. The production environment is the approval gate (add
+  # required reviewers in repo Settings > Environments to make it manual).
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [python, terraform]
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - run: terraform -chdir=infra init -input=false
+      - run: terraform -chdir=infra apply -input=false -auto-approve -no-color

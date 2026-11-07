@@ -241,6 +241,26 @@ ABLATION_LADDER: dict[str, list[str]] = {
     ],
 }
 
+# ── L6_live — what the Zeek sensor can actually reproduce ─────────────────────
+# Verified against the raw CSVs: sload/dload = (bytes - mean)*8/dur,
+# sinpkt/dinpkt = dur*1000/(pkts-1), ct_* = matches among the last 100 flows
+# globally (current flow included; min 1, max < 100), state is a function of
+# proto, direction and TCP outcome. Everything else is zero-filled at the
+# sensor (TTL, window, jitter, RTT, loss, ISN, http/ftp joins, ct_state_ttl),
+# so a model that uses it scores different inputs live than it was trained on.
+LIVE_FEATURES = (
+    TIER_A_CONN_NATIVE
+    + ["sinpkt", "dinpkt"]
+    + TIER_A_CATEGORICAL
+    + ["state"]
+    + ["ct_srv_src", "ct_dst_ltm", "ct_src_dport_ltm", "ct_dst_sport_ltm",
+       "ct_dst_src_ltm", "ct_src_ltm", "ct_srv_dst"]
+)
+ABLATION_LADDER["L6_live"] = list(LIVE_FEATURES)
+
+# Only these levels may be deployed behind the Zeek sensor.
+SERVABLE_LEVELS = ("L3_conn_native", "L6_live")
+
 # Target column
 TARGET_COL = "attack_cat"
 BINARY_TARGET_COL = "label"  # 0=Normal, 1=Attack (available but not primary)

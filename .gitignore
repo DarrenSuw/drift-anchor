@@ -18,10 +18,10 @@ models/
 !models/.gitkeep
 
 # Terraform
-infra/.terraform/
-infra/*.tfstate
-infra/*.tfstate.*
-infra/*.tfplan
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
 infra/modules/ingestion/*.zip
 infra/modules/scoring/*.zip
 infra/crash.log
@@ -46,8 +46,8 @@ Thumbs.db
 .vscode/
 *.swp
 
-# Local variable values (account id, emails)
-infra/*.tfvars
+# Local variable values (emails)
+*.tfvars
 
 # Terraform-built Lambda zip
 infra/.build/

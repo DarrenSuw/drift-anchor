@@ -37,3 +37,13 @@ output "sns_topic_arn" {
   description = "ARN of the SNS alerts topic."
   value       = aws_sns_topic.alerts.arn
 }
+
+output "drift_function_name" {
+  description = "Daily drift Lambda (invoke with {\"day\": \"YYYY-MM-DD\"} to backfill)."
+  value       = module.monitoring.drift_function_name
+}
+
+output "api_function_name" {
+  description = "API Lambda name."
+  value       = module.serving.api_function_name
+}

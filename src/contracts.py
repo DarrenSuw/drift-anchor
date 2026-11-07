@@ -16,7 +16,7 @@ sensor (where the stateful ct_* windows live) and consumed by the scorer:
       "src_ip": "10.0.0.5", "src_port": 4444,
       "dst_ip": "10.0.0.100", "dst_port": 22,
       "proto":             "tcp",
-      "extractor_version": "zeek-conn/v1",
+      "extractor_version": "zeek-conn/v2",
       "features":          { <39 raw BASELINE_FEATURES values> }
     }
 
@@ -29,7 +29,7 @@ import math
 from typing import Any, Mapping
 
 FLOW_FEATURES_V1 = "drift-anchor/flow-features/v1"
-EXTRACTOR_VERSION = "zeek-conn/v1"
+EXTRACTOR_VERSION = "zeek-conn/v2"  # v2: Argus-verified formulas, global ct_* window
 
 _REQUIRED = {
     "schema": str,

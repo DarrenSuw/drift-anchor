@@ -38,9 +38,10 @@ data "aws_iam_policy_document" "api" {
 }
 
 resource "aws_iam_role" "api" {
-  name               = "${var.prefix}-api-role"
-  assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
-  tags               = var.common_tags
+  name                 = "${var.prefix}-api-role"
+  assume_role_policy   = data.aws_iam_policy_document.lambda_assume_role.json
+  permissions_boundary = var.permissions_boundary_arn
+  tags                 = var.common_tags
 }
 
 resource "aws_iam_role_policy" "api" {
@@ -125,7 +126,7 @@ resource "aws_apigatewayv2_route" "routes" {
   target             = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
-# ─── CloudWatch alarms (each has a real metric producer) ─────────────────────
+# ─── CloudWatch alarms -> ops topic (each has a real metric producer) ───────
 
 # Scorer invocation errors (crashes, timeouts, cold-start model load failures).
 resource "aws_cloudwatch_metric_alarm" "scorer_errors" {
@@ -139,7 +140,7 @@ resource "aws_cloudwatch_metric_alarm" "scorer_errors" {
   statistic           = "Sum"
   threshold           = 1
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [var.sns_topic_arn]
+  alarm_actions       = [var.ops_topic_arn]
   dimensions = {
     FunctionName = var.scorer_function_name
   }
@@ -158,28 +159,28 @@ resource "aws_cloudwatch_metric_alarm" "dlq_not_empty" {
   statistic           = "Maximum"
   threshold           = 0
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [var.sns_topic_arn]
+  alarm_actions       = [var.ops_topic_arn]
   dimensions = {
     QueueName = var.dlq_name
   }
   tags = var.common_tags
 }
 
-# Drift proxy: share of flows predicted as attacks (emitted by the scorer via
-# EMF). A sustained jump usually means input drift or a broken sensor, not a
-# real attack wave. A labelled FPR needs analyst feedback volume (P3).
+# Share of scored flows that alert (scorer EMF). The threshold was chosen for
+# ~1% on benign traffic, so a sustained jump usually means input drift or a
+# broken sensor, not an attack wave. Daily PSI (monitoring module) says which.
 resource "aws_cloudwatch_metric_alarm" "attack_rate" {
-  alarm_name          = "${var.prefix}-predicted-attack-rate"
-  alarm_description   = "Predicted attack rate above threshold for 15 minutes — check sensor/drift."
+  alarm_name          = "${var.prefix}-alert-rate"
+  alarm_description   = "Alert rate above threshold for 15 minutes — check sensor/drift."
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = 3
-  metric_name         = "PredictedAttackRate"
+  metric_name         = "AlertRate"
   namespace           = "DriftAnchor"
   period              = 300
   statistic           = "Average"
-  threshold           = var.attack_rate_alarm_threshold
+  threshold           = var.alert_rate_alarm_threshold
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [var.sns_topic_arn]
+  alarm_actions       = [var.ops_topic_arn]
   dimensions = {
     ModelVersion = var.model_version
   }
