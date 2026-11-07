@@ -114,6 +114,14 @@ resource "aws_dynamodb_table" "alerts" {
   }
 
   tags = var.common_tags
+
+  # Any change to the key schema or the GSI key attributes replaces the table
+  # in place — the alerts, and the analyst verdicts on them, would be dropped
+  # with no backup (PITR is off to stay inside the free tier). Fail the plan
+  # instead: migrate into a newly named table, then retire this one.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # ─── IAM — scorer ────────────────────────────────────────────────────────────

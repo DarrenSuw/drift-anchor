@@ -41,6 +41,9 @@ DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
 ALERTS_TABLE = os.environ.get("ALERTS_TABLE", "")
 MIN_ROWS = int(os.environ.get("DRIFT_MIN_ROWS", "200"))
 MAX_ROWS = int(os.environ.get("DRIFT_MAX_ROWS", "200000"))
+# Alert days whose verdicts are re-counted each run, so a verdict recorded
+# days after the alert still reaches a report.
+FEEDBACK_LOOKBACK_DAYS = int(os.environ.get("DRIFT_FEEDBACK_LOOKBACK_DAYS", "7"))
 PSI_MAJOR = 0.25
 
 s3 = boto3.client("s3")
@@ -53,7 +56,11 @@ def load_spec() -> dict:
 
 
 def read_predictions(day: str, version: str) -> list[dict]:
+    """One row per flow. A retried batch re-logs flows it already wrote, so
+    counting both copies would skew PSI and the alert rate toward whatever
+    failed; the first copy of each flow_id wins."""
     rows: list[dict] = []
+    seen: set[str] = set()
     pages = s3.get_paginator("list_objects_v2").paginate(
         Bucket=DATA_BUCKET, Prefix=f"predictions/dt={day}/")
     for page in pages:
@@ -61,32 +68,53 @@ def read_predictions(day: str, version: str) -> list[dict]:
             body = gzip.decompress(s3.get_object(Bucket=DATA_BUCKET, Key=obj["Key"])["Body"].read())
             for line in body.decode().splitlines():
                 row = json.loads(line)
-                if row.get("model_version") == version and "attack_score" in row:
-                    rows.append(row)
-                    if len(rows) >= MAX_ROWS:
-                        return rows
+                if row.get("model_version") != version or "attack_score" not in row:
+                    continue
+                flow_id = row.get("flow_id")
+                if flow_id is not None:
+                    if flow_id in seen:
+                        continue
+                    seen.add(flow_id)
+                rows.append(row)
+                if len(rows) >= MAX_ROWS:
+                    return rows
     return rows
 
 
-def feedback_summary(day: str, version: str) -> dict:
+def _days_ending(day: str, count: int) -> list[str]:
+    end = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    return [(end - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(count - 1, -1, -1)]
+
+
+def feedback_summary(day: str, version: str, lookback_days: int | None = None) -> dict:
+    """Precision over a trailing window of alert days, not just `day`.
+
+    Analysts triage on their own schedule, so a verdict recorded today usually
+    lands on an alert from an earlier day. A single-day query would read that
+    alert only in the run that already happened, and the verdict would never
+    appear in any report.
+    """
+    days = _days_ending(day, max(FEEDBACK_LOOKBACK_DAYS if lookback_days is None else lookback_days, 1))
     counts = {"true_positive": 0, "false_positive": 0}
     alerts = 0
-    kwargs: dict[str, Any] = {"IndexName": "by-day", "KeyConditionExpression": Key("day").eq(day)}
     table = ddb.Table(ALERTS_TABLE)
-    while True:
-        page = table.query(**kwargs)
-        for item in page.get("Items", []):
-            if item.get("model_version") != version:
-                continue
-            alerts += 1
-            verdict = item.get("feedback_verdict")
-            if verdict in counts:
-                counts[verdict] += 1
-        if "LastEvaluatedKey" not in page:
-            break
-        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    for d in days:
+        kwargs: dict[str, Any] = {"IndexName": "by-day", "KeyConditionExpression": Key("day").eq(d)}
+        while True:
+            page = table.query(**kwargs)
+            for item in page.get("Items", []):
+                if item.get("model_version") != version:
+                    continue
+                alerts += 1
+                verdict = item.get("feedback_verdict")
+                if verdict in counts:
+                    counts[verdict] += 1
+            if "LastEvaluatedKey" not in page:
+                break
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
     reviewed = counts["true_positive"] + counts["false_positive"]
-    return {"alerts": alerts, "reviewed": reviewed, **counts,
+    return {"window_days": len(days), "window_start": days[0], "window_end": days[-1],
+            "alerts": alerts, "reviewed": reviewed, **counts,
             "observed_precision": counts["true_positive"] / reviewed if reviewed else None}
 
 

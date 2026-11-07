@@ -31,7 +31,9 @@ Generated 2026-11-07T14:39:20+00:00 by `python -m src.train_select` (xgboost 3.4
 
 Calibration of the attack score (test ECE): raw 0.0532, after isotonic (fitted on val) 0.0041. Alert `confidence` in the API is the calibrated value.
 
-Attack-type accuracy among detected attacks: 88.2%. Macro F1 95% CI: 0.6827 - 0.7292.
+Attack-type accuracy among attacks scoring >= 0.5 (not the deployed cutoff): 88.2%.
+
+Macro F1 95% CI: 0.6827 - 0.7292.
 
 ## Per-class F1 (test, argmax)
 

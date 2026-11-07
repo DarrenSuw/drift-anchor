@@ -46,7 +46,7 @@
           "Worms": 0.62069
         },
         "argmax_fpr_normal": 0.21358236949046577,
-        "attack_type_accuracy_on_detected": 0.8470976389318486,
+        "attack_type_accuracy_at_score_0.5": 0.8470976389318486,
         "operating_points": {
           "0.001": {
             "threshold": 0.9993826150894166,
@@ -93,7 +93,7 @@
           "Worms": 0.54902
         },
         "argmax_fpr_normal": 0.20803376055017192,
-        "attack_type_accuracy_on_detected": 0.8431513903192585,
+        "attack_type_accuracy_at_score_0.5": 0.8431513903192585,
         "operating_points": {
           "0.001": {
             "threshold": 0.9993826150894166,
@@ -389,7 +389,8 @@
             7596
           ]
         }
-      }
+      },
+      "model_sha256": "d6c89e959102f14718256912c7956033a28b444c5923520b40524773c7542b8f"
     },
     "L6_live": {
       "level": "L6_live",
@@ -435,7 +436,7 @@
           "Worms": 0.654545
         },
         "argmax_fpr_normal": 0.14316974054391998,
-        "attack_type_accuracy_on_detected": 0.8786377056094475,
+        "attack_type_accuracy_at_score_0.5": 0.8786377056094475,
         "operating_points": {
           "0.001": {
             "threshold": 0.9972442388534547,
@@ -482,7 +483,7 @@
           "Worms": 0.528302
         },
         "argmax_fpr_normal": 0.14035636136292592,
-        "attack_type_accuracy_on_detected": 0.8824334280602042,
+        "attack_type_accuracy_at_score_0.5": 0.8824334280602042,
         "operating_points": {
           "0.001": {
             "threshold": 0.9972442388534547,
@@ -784,7 +785,8 @@
             7864
           ]
         }
-      }
+      },
+      "model_sha256": "233580a821eaf0bf70af086b7603f871a6e2c97e4c6c9c319850184574f41984"
     },
     "L0_full": {
       "level": "L0_full",
@@ -848,7 +850,7 @@
           "Worms": 0.583333
         },
         "argmax_fpr_normal": 0.1320725226633323,
-        "attack_type_accuracy_on_detected": 0.8922066920796273,
+        "attack_type_accuracy_at_score_0.5": 0.8922066920796273,
         "operating_points": {
           "0.001": {
             "threshold": 0.9971780180931092,
@@ -895,7 +897,7 @@
           "Worms": 0.692308
         },
         "argmax_fpr_normal": 0.12753985620506408,
-        "attack_type_accuracy_on_detected": 0.8944750211685013,
+        "attack_type_accuracy_at_score_0.5": 0.8944750211685013,
         "operating_points": {
           "0.001": {
             "threshold": 0.9971780180931092,
@@ -1173,7 +1175,8 @@
             7741
           ]
         }
-      }
+      },
+      "model_sha256": "78404fdc2a47f36ed367b6e26b3d6187fc68bda61090e5a1111d129b83562fa2"
     },
     "L1_no_ct": {
       "level": "L1_no_ct",
@@ -1227,7 +1230,7 @@
           "Worms": 0.641509
         },
         "argmax_fpr_normal": 0.1773210378243201,
-        "attack_type_accuracy_on_detected": 0.8681813422678254,
+        "attack_type_accuracy_at_score_0.5": 0.8681813422678254,
         "operating_points": {
           "0.001": {
             "threshold": 0.99810528755188,
@@ -1274,7 +1277,7 @@
           "Worms": 0.703704
         },
         "argmax_fpr_normal": 0.1739606126914661,
-        "attack_type_accuracy_on_detected": 0.861646418098031,
+        "attack_type_accuracy_at_score_0.5": 0.861646418098031,
         "operating_points": {
           "0.001": {
             "threshold": 0.99810528755188,
@@ -1578,7 +1581,8 @@
             7386
           ]
         }
-      }
+      },
+      "model_sha256": "ac706e26dfd1c8daf7512cad79a8a3ed0287bc5534e52cb438c7fa1679b664d9"
     },
     "L2_no_ct_no_artifacts": {
       "level": "L2_no_ct_no_artifacts",
@@ -1628,7 +1632,7 @@
           "Worms": 0.555556
         },
         "argmax_fpr_normal": 0.1768521412941544,
-        "attack_type_accuracy_on_detected": 0.8612334801762115,
+        "attack_type_accuracy_at_score_0.5": 0.8612334801762115,
         "operating_points": {
           "0.001": {
             "threshold": 0.9982787370681764,
@@ -1675,7 +1679,7 @@
           "Worms": 0.545455
         },
         "argmax_fpr_normal": 0.17317911847452327,
-        "attack_type_accuracy_on_detected": 0.859088528025144,
+        "attack_type_accuracy_at_score_0.5": 0.859088528025144,
         "operating_points": {
           "0.001": {
             "threshold": 0.9982787370681764,
@@ -1949,7 +1953,8 @@
             7435
           ]
         }
-      }
+      },
+      "model_sha256": "724dff9a73b99f35b174da27e30f4aa3fe2418ad5077279d1ba7ee280351ec24"
     },
     "L4_no_worms_giveaways": {
       "level": "L4_no_worms_giveaways",
@@ -2008,7 +2013,7 @@
           "Worms": 0.390244
         },
         "argmax_fpr_normal": 0.133948108783995,
-        "attack_type_accuracy_on_detected": 0.8803934010152284,
+        "attack_type_accuracy_at_score_0.5": 0.8803934010152284,
         "operating_points": {
           "0.001": {
             "threshold": 0.9969346523284913,
@@ -2055,7 +2060,7 @@
           "Worms": 0.5
         },
         "argmax_fpr_normal": 0.1309002813379181,
-        "attack_type_accuracy_on_detected": 0.8806824202606761,
+        "attack_type_accuracy_at_score_0.5": 0.8806824202606761,
         "operating_points": {
           "0.001": {
             "threshold": 0.9969346523284913,
@@ -2357,7 +2362,8 @@
             7732
           ]
         }
-      }
+      },
+      "model_sha256": "b441415e8ac621e047cc7648697e754fe18f81c98f34eb8ee7dc4a0a63d2282f"
     },
     "L5_no_ttl_proxies": {
       "level": "L5_no_ttl_proxies",
@@ -2415,7 +2421,7 @@
           "Worms": 0.418605
         },
         "argmax_fpr_normal": 0.13519849953110347,
-        "attack_type_accuracy_on_detected": 0.881406183820415,
+        "attack_type_accuracy_at_score_0.5": 0.881406183820415,
         "operating_points": {
           "0.001": {
             "threshold": 0.9961603283882142,
@@ -2462,7 +2468,7 @@
           "Worms": 0.489796
         },
         "argmax_fpr_normal": 0.13058768365114098,
-        "attack_type_accuracy_on_detected": 0.880574931304164,
+        "attack_type_accuracy_at_score_0.5": 0.880574931304164,
         "operating_points": {
           "0.001": {
             "threshold": 0.9961603283882142,
@@ -2768,7 +2774,8 @@
             7743
           ]
         }
-      }
+      },
+      "model_sha256": "543769e4584456e7fc19af6423081a3d7f8cd0fa550138bfd3cde7c27a5df4c3"
     }
   }
 }

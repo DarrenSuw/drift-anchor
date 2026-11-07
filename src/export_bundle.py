@@ -74,6 +74,18 @@ def export(level: str, version: str, out_root: Path = MODELS_DIR / "bundles") ->
         raise SystemExit(f"{EVAL_PATH.name} was produced for a different {level} feature list")
 
     model_path = LEVELS_DIR / f"{level}.ubj"
+    # run_level writes the booster before the report, so an interrupted or
+    # partial retrain can leave a newer model beside an older threshold and
+    # calibration. Export only the pair that was evaluated together.
+    trained_sha = _sha256(model_path)
+    recorded_sha = result.get("model_sha256")
+    if recorded_sha and recorded_sha != trained_sha:
+        raise SystemExit(
+            f"{model_path.name} (sha256 {trained_sha[:12]}) is not the model "
+            f"{EVAL_PATH.name} was written for (sha256 {recorded_sha[:12]}): "
+            f"re-run python -m src.train_select --levels {level}"
+        )
+
     booster = xgb.Booster()
     booster.load_model(str(model_path))
     best_iteration = int(booster.attr("best_iteration"))
@@ -115,7 +127,7 @@ def export(level: str, version: str, out_root: Path = MODELS_DIR / "bundles") ->
             "val_operating_point": result["val"]["operating_points"][str(decision["target_fpr"])],
             "test_operating_point": result["test"]["operating_points"][str(decision["target_fpr"])],
             "test_macro_f1": result["test"]["macro_f1"],
-            "source_model_sha256": _sha256(model_path),
+            "source_model_sha256": trained_sha,
             # Serving must run this XGBoost version or newer (checked at load).
             "xgboost_version": xgb.__version__,
         },
@@ -125,6 +137,9 @@ def export(level: str, version: str, out_root: Path = MODELS_DIR / "bundles") ->
     out_dir.mkdir(parents=True, exist_ok=True)
     booster.set_attr(bundle_version=version)
     booster.save_model(str(out_dir / "model.ubj"))
+    # Written after the model exists so the spec names the exact file it
+    # belongs to; InferenceBundle.load refuses any other pairing.
+    spec["metadata"]["model_sha256"] = _sha256(out_dir / "model.ubj")
     (out_dir / "bundle.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
 
     InferenceBundle.load(out_dir)  # round-trip validation

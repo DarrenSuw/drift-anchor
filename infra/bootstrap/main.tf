@@ -175,11 +175,24 @@ resource "aws_iam_policy" "boundary" {
 resource "aws_iam_openid_connect_provider" "github" {
   url            = "https://token.actions.githubusercontent.com"
   client_id_list = ["sts.amazonaws.com"]
+  # AWS stopped verifying thumbprints for this well-known issuer, but an
+  # absent/computed one has to be stored anyway — pin GitHub's published
+  # values so the resource never drifts against whatever TLS chain the
+  # applying machine happened to see.
+  thumbprint_list = [
+    "6938fd4d98bab03faadb97b34396831e3780aea1",
+    "1c58a3a8518e8759bf075b76b750d4f2df264fcd",
+  ]
 }
 
+# `sub` claim formats differ per trigger (`:pull_request`, `:ref:refs/heads/…`,
+# `:environment:…`) and a repo can override the template entirely. The plan
+# role is ReadOnlyAccess and only this repository can mint tokens carrying its
+# `repo:` prefix, so it accepts any subject from the repo; deploy stays pinned
+# to the production environment, which is the approval gate.
 data "aws_iam_policy_document" "gha_trust" {
   for_each = {
-    plan   = ["${local.github_sub}:pull_request", "${local.github_sub}:ref:refs/heads/main"]
+    plan   = ["${local.github_sub}:*"]
     deploy = ["${local.github_sub}:environment:production"]
   }
   statement {
@@ -301,6 +314,17 @@ data "aws_iam_policy_document" "gha_deploy_iam" {
     resources = [aws_s3_bucket.state.arn]
   }
 
+  # PowerUserAccess grants full S3 on objects, so bucket-level denies are not
+  # enough: without this, a compromised deploy job could rewrite the admin
+  # stack's own state (and its lock) and then grant itself anything.
+  # CI owns app/* only; everything under bootstrap/ is off limits.
+  statement {
+    sid       = "NeverTouchBootstrapState"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = ["${aws_s3_bucket.state.arn}/bootstrap/*"]
+  }
+
   statement {
     sid       = "ProtectOpsTopic"
     effect    = "Deny"
@@ -354,6 +378,15 @@ data "aws_iam_policy_document" "admin_extras" {
   statement {
     sid       = "ReadFreeTierUsage"
     actions   = ["freetier:GetFreeTierUsage", "freetier:GetAccountPlanState"]
+    resources = ["*"]
+  }
+
+  # Diagnosing a rejected OIDC assume-role needs the presented `sub` claim,
+  # which only the CloudTrail event carries. Lookup over the free 90-day
+  # event history; no trail, no storage cost.
+  statement {
+    sid       = "ReadCloudTrailEvents"
+    actions   = ["cloudtrail:LookupEvents"]
     resources = ["*"]
   }
 }

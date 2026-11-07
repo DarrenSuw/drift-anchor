@@ -70,16 +70,21 @@ def _decode_token(token: str) -> dict:
         raise BadRequest("invalid pagination token") from e
     if not isinstance(key, dict) or not {"alert_id", "day", "ts_ms"} <= set(key):
         raise BadRequest("invalid pagination token")
-    return key
+    # Right names, wrong types still reaches DynamoDB and fails there as a 500.
+    if not (isinstance(key["alert_id"], str) and isinstance(key["day"], str)):
+        raise BadRequest("invalid pagination token")
+    if isinstance(key["ts_ms"], bool) or not isinstance(key["ts_ms"], (int, float)):
+        raise BadRequest("invalid pagination token")
+    return {"alert_id": key["alert_id"], "day": key["day"], "ts_ms": key["ts_ms"]}
 
 
 def list_alerts(params: dict) -> dict:
     day = params.get("day") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    if not _DAY_RE.match(day):
+    if not isinstance(day, str) or not _DAY_RE.match(day):
         raise BadRequest("day must be YYYY-MM-DD")
     try:
         limit = min(max(int(params.get("limit", 50)), 1), MAX_LIMIT)
-    except ValueError as e:
+    except (TypeError, ValueError) as e:
         raise BadRequest("limit must be an integer") from e
 
     query = {
@@ -115,9 +120,11 @@ def post_feedback(body: str | None, caller: str) -> dict:
     alert_id = payload.get("alert_id", "")
     verdict = payload.get("verdict")
     note = payload.get("note", "")
-    if not _ID_RE.match(str(alert_id)):
+    if not isinstance(alert_id, str) or not _ID_RE.match(alert_id):
         raise BadRequest("invalid alert_id")
-    if verdict not in VERDICTS:
+    # `verdict in VERDICTS` raises TypeError on an unhashable JSON value
+    # (list/dict), which would surface as a 500 for a plainly bad request.
+    if not isinstance(verdict, str) or verdict not in VERDICTS:
         raise BadRequest(f"verdict must be one of {sorted(VERDICTS)}")
     if not isinstance(note, str) or len(note) > 1000:
         raise BadRequest("note must be a string of at most 1000 characters")

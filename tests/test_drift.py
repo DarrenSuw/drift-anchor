@@ -82,6 +82,7 @@ def test_handler_reads_day_writes_report_and_metrics(monkeypatch, capsys):
     ddb.Table.return_value = table
     monkeypatch.setattr(drift, "s3", s3)
     monkeypatch.setattr(drift, "ddb", ddb)
+    monkeypatch.setattr(drift, "FEEDBACK_LOOKBACK_DAYS", 1)
 
     out = drift.lambda_handler({"day": "2026-11-07"}, None)
     assert out["rows"] == 500 and out["status"] == "ok"
@@ -96,3 +97,47 @@ def test_handler_reads_day_writes_report_and_metrics(monkeypatch, capsys):
 def test_handler_rejects_bad_day():
     with pytest.raises(ValueError):
         drift.lambda_handler({"day": "11/07/2026"}, None)
+
+
+def test_read_predictions_keeps_one_row_per_flow(monkeypatch):
+    """A retried SQS batch re-logs flows it already wrote; counting both
+    copies would bias PSI and the alert rate toward the retried traffic."""
+    rows = [{"flow_id": "f1", "model_version": "v-test", "attack_score": 0.9, "alert": True},
+            {"flow_id": "f2", "model_version": "v-test", "attack_score": 0.1, "alert": False}]
+    first = gzip.compress("\n".join(json.dumps(r) for r in rows).encode())
+    retry = gzip.compress(json.dumps(rows[0]).encode())
+    s3 = MagicMock()
+    s3.get_paginator.return_value.paginate.return_value = [
+        {"Contents": [{"Key": "predictions/dt=2026-11-07/a.jsonl.gz"},
+                      {"Key": "predictions/dt=2026-11-07/b.jsonl.gz"}]}]
+    s3.get_object.side_effect = [{"Body": io.BytesIO(first)}, {"Body": io.BytesIO(retry)}]
+    monkeypatch.setattr(drift, "s3", s3)
+
+    got = drift.read_predictions("2026-11-07", "v-test")
+    assert [r["flow_id"] for r in got] == ["f1", "f2"]
+
+
+def test_feedback_summary_covers_a_trailing_window(monkeypatch):
+    """A verdict recorded days after the alert must still reach a report."""
+    by_day = {
+        "2026-11-05": [{"model_version": "v", "feedback_verdict": "true_positive"}],
+        "2026-11-07": [{"model_version": "v"}],
+    }
+    seen = []
+
+    def query(**kwargs):
+        day = kwargs["KeyConditionExpression"]._values[1]
+        seen.append(day)
+        return {"Items": by_day.get(day, [])}
+
+    table = MagicMock()
+    table.query.side_effect = query
+    ddb = MagicMock()
+    ddb.Table.return_value = table
+    monkeypatch.setattr(drift, "ddb", ddb)
+
+    out = drift.feedback_summary("2026-11-07", "v", lookback_days=3)
+    assert seen == ["2026-11-05", "2026-11-06", "2026-11-07"]
+    assert out["alerts"] == 2 and out["reviewed"] == 1
+    assert out["observed_precision"] == 1.0
+    assert out["window_start"] == "2026-11-05" and out["window_end"] == "2026-11-07"

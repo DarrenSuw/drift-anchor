@@ -118,6 +118,25 @@ def test_sns_failure_does_not_fail_record(aws):
     assert resp == {"batchItemFailures": []}
 
 
+def test_prediction_log_failure_retries_the_batch(aws):
+    """The prediction log is the only record of benign flows: acknowledging a
+    batch whose S3 write failed would lose them permanently."""
+    _, _, s3 = aws
+    s3.put_object.side_effect = RuntimeError("s3 down")
+    records = [_record("attack", _msg("C1", 0.35)), _record("benign", _msg("C2", 0.65))]
+    resp = scorer.lambda_handler({"Records": records}, None)
+    assert {f["itemIdentifier"] for f in resp["batchItemFailures"]} == {"attack", "benign"}
+
+
+def test_prediction_log_failure_does_not_double_report_a_bad_record(aws):
+    _, _, s3 = aws
+    s3.put_object.side_effect = RuntimeError("s3 down")
+    records = [_record("ok", _msg("C1", 0.35)), {"messageId": "bad", "body": "not json"}]
+    failures = [f["itemIdentifier"] for f in
+                scorer.lambda_handler({"Records": records}, None)["batchItemFailures"]]
+    assert sorted(failures) == ["bad", "ok"]
+
+
 @pytest.mark.parametrize("body", ["not json", json.dumps({"schema": "x"}), json.dumps([1])])
 def test_malformed_messages_are_reported_for_dlq(aws, body):
     resp = scorer.lambda_handler({"Records": [{"messageId": "bad", "body": body}]}, None)

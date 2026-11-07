@@ -271,7 +271,13 @@ def lambda_handler(event: dict, context: Any) -> dict:
     try:
         write_predictions(predictions, getattr(context, "aws_request_id", None) or uuid.uuid4().hex)
     except Exception:
-        logger.exception("Prediction log write failed (%d rows)", len(predictions))
+        # The prediction log is the only record of benign flows — acknowledging
+        # these messages would lose them for good. Retry every record that is
+        # not already failing: alerts are idempotent (conditional put) and the
+        # drift reader de-duplicates on flow_id, so a replay is harmless.
+        logger.exception("Prediction log write failed (%d rows) — retrying batch", len(predictions))
+        already = set(failures)
+        failures.extend(mid for mid, _ in scored if mid and mid not in already)
 
     n = len(predictions)
     flagged = sum(1 for p in predictions if p["alert"])

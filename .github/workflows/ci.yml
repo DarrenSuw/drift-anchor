@@ -55,9 +55,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: aws-actions/configure-aws-credentials@v4
+        id: creds
+        continue-on-error: true
         with:
           role-to-assume: ${{ env.PLAN_ROLE }}
           aws-region: ${{ env.AWS_REGION }}
+      # A rejected assume-role says nothing about *why*. Print the claims the
+      # role trust is matched against (sub/aud are not secrets; the token
+      # itself is never echoed), then fail with the mismatch visible.
+      - name: Explain an OIDC rejection
+        if: steps.creds.outcome == 'failure'
+        run: |
+          token=$(curl -sH "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          python3 - "$token" <<'PY'
+          import base64, json, sys
+          p = sys.argv[1].split(".")[1]
+          c = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+          print("presented sub:", c.get("sub"))
+          print("presented aud:", c.get("aud"))
+          PY
+          echo "Role trust must allow the sub above. Role: $PLAN_ROLE"
+          exit 1
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
