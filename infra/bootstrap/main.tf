@@ -38,9 +38,21 @@ data "aws_caller_identity" "current" {}
 locals {
   account_id    = data.aws_caller_identity.current.account_id
   state_bucket  = "${var.prefix}-tfstate-${local.account_id}"
-  github_sub    = "repo:${var.github_repository}"
   boundary_name = "${var.prefix}-workload-boundary"
   boundary_arn  = "arn:aws:iam::${local.account_id}:policy/${local.boundary_name}"
+
+  github_owner = split("/", var.github_repository)[0]
+  github_name  = split("/", var.github_repository)[1]
+
+  # Two `sub` prefixes, not one: GitHub is migrating to an immutable subject
+  # that embeds the numeric owner and repository ids, and this repository is
+  # already issued the new form. Accepting only the legacy spelling is what
+  # rejected every CI run. Both are pinned to this repository by id or by
+  # name, so neither is a wildcard over the account.
+  github_subs = [
+    "repo:${var.github_repository}",
+    "repo:${local.github_owner}@${var.github_owner_id}/${local.github_name}@${var.github_repository_id}",
+  ]
 }
 
 # ─── Terraform state ─────────────────────────────────────────────────────────
@@ -185,15 +197,14 @@ resource "aws_iam_openid_connect_provider" "github" {
   ]
 }
 
-# `sub` claim formats differ per trigger (`:pull_request`, `:ref:refs/heads/…`,
-# `:environment:…`) and a repo can override the template entirely. The plan
-# role is ReadOnlyAccess and only this repository can mint tokens carrying its
-# `repo:` prefix, so it accepts any subject from the repo; deploy stays pinned
-# to the production environment, which is the approval gate.
+# The trigger decides the suffix: pull requests and pushes to main may run a
+# read-only plan; only the production environment, which is the approval gate,
+# may deploy.
 data "aws_iam_policy_document" "gha_trust" {
   for_each = {
-    plan   = ["${local.github_sub}:*"]
-    deploy = ["${local.github_sub}:environment:production"]
+    plan = flatten([for s in local.github_subs :
+    ["${s}:pull_request", "${s}:ref:refs/heads/main"]])
+    deploy = [for s in local.github_subs : "${s}:environment:production"]
   }
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
