@@ -16,6 +16,8 @@ data "archive_file" "lambda_src" {
     "rebuild_split.py",
     "preprocess.py",
     "train_baseline.py",
+    "train_select.py",
+    "report_eval.py",
     "export_bundle.py",
     "ingestion/**",
   ]

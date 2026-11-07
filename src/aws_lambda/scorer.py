@@ -5,7 +5,8 @@ Flow per invocation (one SQS batch):
   1. Parse + validate every record against the contract.
   2. Transform all valid records with the inference bundle (training-exact
      encoding/scaling) and predict the whole batch in one DMatrix.
-  3. For non-Normal predictions at or above ALERT_THRESHOLD: compute per-flow
+  3. Alert when attack_score = 1 - P(Normal) reaches the bundle's threshold
+     (chosen on validation data for a target benign FPR): compute per-flow
      TreeSHAP contributions, write an idempotent alert (alert_id derived from
      flow_id + model version, conditional put), then notify SNS.
   4. Append every prediction (with raw features) to S3 as gzip JSONL for
@@ -29,7 +30,6 @@ import time
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 import boto3
@@ -43,13 +43,11 @@ logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 MODEL_BUCKET = os.environ.get("MODEL_BUCKET", "")
-MODEL_PREFIX = os.environ.get("MODEL_PREFIX", "models/xgb-l0-v1/")
+MODEL_PREFIX = os.environ.get("MODEL_PREFIX", "")
 ALERTS_TABLE = os.environ.get("ALERTS_TABLE", "drift-anchor-alerts")
 DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
 SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN", "")
-ALERT_THRESHOLD = float(os.environ.get("ALERT_THRESHOLD", "0.70"))
 ALERT_TTL_DAYS = int(os.environ.get("ALERT_TTL_DAYS", "30"))
-BENIGN_CLASS = os.environ.get("BENIGN_CLASS", "Normal")
 TOP_K = 5
 
 s3 = boto3.client("s3")
@@ -65,12 +63,9 @@ def get_bundle() -> InferenceBundle:
     """Download and load the bundle once per container (cached while warm)."""
     global _bundle
     if _bundle is None:
-        local = Path("/tmp/bundle") / MODEL_PREFIX.strip("/").replace("/", "_")
-        local.mkdir(parents=True, exist_ok=True)
-        for name in ("bundle.json", "model.ubj"):
-            s3.download_file(MODEL_BUCKET, f"{MODEL_PREFIX.rstrip('/')}/{name}", str(local / name))
-        _bundle = InferenceBundle.load(local)
-        logger.info("Loaded bundle %s from s3://%s/%s", _bundle.version, MODEL_BUCKET, MODEL_PREFIX)
+        _bundle = InferenceBundle.from_s3(s3, MODEL_BUCKET, MODEL_PREFIX, "/tmp/bundle")
+        logger.info("Loaded bundle %s from s3://%s/%s (threshold %.4f)",
+                    _bundle.version, MODEL_BUCKET, MODEL_PREFIX, _bundle.threshold)
     return _bundle
 
 
@@ -117,7 +112,7 @@ def emit_metrics(model_version: str, **counts: float) -> None:
 # ─── Alert persistence ───────────────────────────────────────────────────────
 
 def build_alert(message: dict, bundle: InferenceBundle, proba: np.ndarray,
-                class_idx: int, contrib_row: np.ndarray) -> dict:
+                score: float, class_idx: int, contrib_row: np.ndarray) -> dict:
     now = time.time()
     return {
         "alert_id": alert_id_for(message["flow_id"], bundle.version),
@@ -131,12 +126,14 @@ def build_alert(message: dict, bundle: InferenceBundle, proba: np.ndarray,
         "dst_port": message.get("dst_port"),
         "proto": message.get("proto"),
         "predicted_class": bundle.class_names[class_idx],
-        "confidence": float(proba[class_idx]),
+        # Calibrated P(attack); the attack type is a best guess on top of it.
+        "confidence": float(bundle.attack_probability(np.array([score]))[0]),
+        "attack_score": float(score),
         "class_probabilities": {c: float(p) for c, p in zip(bundle.class_names, proba)},
-        "top_features": bundle.top_contributions(contrib_row, class_idx, k=TOP_K),
+        "top_features": bundle.top_contributions(contrib_row, k=TOP_K),
         "explanation_type": "treeshap_per_flow",
         "model_version": bundle.version,
-        "alert_threshold": ALERT_THRESHOLD,
+        "alert_threshold": bundle.threshold,
         "status": "open",
         "created_at_ms": int(now * 1000),
         "expires_at": int(now) + ALERT_TTL_DAYS * 86400,
@@ -163,13 +160,14 @@ def notify(alert: dict) -> bool:
     top = ", ".join(f"{f['feature']} ({f['shap']:+.2f})" for f in alert["top_features"])
     sns.publish(
         TopicArn=SNS_TOPIC_ARN,
-        Subject=f"Drift-Anchor: {alert['predicted_class']} ({alert['confidence']:.0%})"[:100],
+        Subject=f"Drift-Anchor: {alert['predicted_class']} (P(attack) {alert['confidence']:.0%})"[:100],
         Message=(
-            f"Predicted: {alert['predicted_class']}  confidence {alert['confidence']:.2%}\n"
+            f"Likely type: {alert['predicted_class']}  P(attack) {alert['confidence']:.2%}"
+            f"  (score {alert['attack_score']:.4f} >= threshold {alert['alert_threshold']:.4f})\n"
             f"Flow: {alert['src_ip']}:{alert['src_port']} -> {alert['dst_ip']}:{alert['dst_port']}"
             f" {alert['proto']}  ({alert['flow_id']})\n"
             f"Model: {alert['model_version']}\n"
-            f"Top contributing features (per-flow TreeSHAP): {top}\n"
+            f"Features pushing away from benign (per-flow TreeSHAP): {top}\n"
             f"Alert id: {alert['alert_id']}\n"
         ),
     )
@@ -229,14 +227,13 @@ def lambda_handler(event: dict, context: Any) -> dict:
 
     alerts_written = duplicates = notify_failures = 0
     predictions: list[dict] = []
-    benign_idx = bundle.class_names.index(BENIGN_CLASS)
 
     if scored:
         X = np.vstack(rows)
         proba = bundle.predict_proba(X)
-        pred = proba.argmax(axis=1)
-        alert_rows = [i for i in range(len(scored))
-                      if pred[i] != benign_idx and proba[i, pred[i]] >= ALERT_THRESHOLD]
+        score = bundle.attack_score(proba)
+        kind = bundle.attack_type(proba)
+        alert_rows = [i for i in range(len(scored)) if score[i] >= bundle.threshold]
         contribs = bundle.contributions(X[alert_rows]) if alert_rows else None
         contrib_for = {row: contribs[j] for j, row in enumerate(alert_rows)}
 
@@ -246,14 +243,15 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 "sensor_id": message["sensor_id"],
                 "ts": message["ts"],
                 "model_version": bundle.version,
-                "predicted_class": bundle.class_names[pred[i]],
-                "confidence": float(proba[i, pred[i]]),
+                "attack_score": round(float(score[i]), 6),
+                "alert": bool(score[i] >= bundle.threshold),
+                "attack_type": bundle.class_names[kind[i]],
                 "probabilities": [round(float(p), 6) for p in proba[i]],
                 "features": message["features"],
             })
             if i not in contrib_for:
                 continue
-            alert = build_alert(message, bundle, proba[i], int(pred[i]), contrib_for[i])
+            alert = build_alert(message, bundle, proba[i], float(score[i]), int(kind[i]), contrib_for[i])
             try:
                 if not put_alert(alert):
                     duplicates += 1
@@ -276,7 +274,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
         logger.exception("Prediction log write failed (%d rows)", len(predictions))
 
     n = len(predictions)
-    attack = sum(1 for p in predictions if p["predicted_class"] != BENIGN_CLASS)
+    flagged = sum(1 for p in predictions if p["alert"])
     emit_metrics(
         bundle.version,
         FlowsScored=n,
@@ -284,6 +282,6 @@ def lambda_handler(event: dict, context: Any) -> dict:
         DuplicateAlerts=duplicates,
         InvalidMessages=invalid,
         NotificationFailures=notify_failures,
-        PredictedAttackRate=(attack / n) if n else 0.0,
+        AlertRate=(flagged / n) if n else 0.0,
     )
     return {"batchItemFailures": [{"itemIdentifier": mid} for mid in failures]}

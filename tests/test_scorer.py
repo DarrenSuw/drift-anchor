@@ -51,6 +51,7 @@ def test_attack_flow_writes_one_alert_with_decimals_and_shap(aws):
     assert kwargs["ConditionExpression"] == "attribute_not_exists(alert_id)"
     assert item["predicted_class"] == "Exploits"
     assert isinstance(item["confidence"], Decimal)
+    assert item["attack_score"] >= item["alert_threshold"] == Decimal("0.5")
     assert all(isinstance(v, Decimal) for v in item["class_probabilities"].values())
     assert item["alert_id"] == scorer.alert_id_for("lab:C1", "test-v1")
     assert item["day"] == "2026-10-05" and item["ts_ms"] == 1791226826500
@@ -79,7 +80,8 @@ def test_normal_flow_is_scored_but_not_alerted(aws):
     sns.publish.assert_not_called()
     body = gzip.decompress(s3.put_object.call_args.kwargs["Body"]).decode()
     pred = json.loads(body)
-    assert pred["predicted_class"] == "Normal" and pred["model_version"] == "test-v1"
+    assert pred["alert"] is False and pred["model_version"] == "test-v1"
+    assert pred["attack_score"] < 0.5
 
 
 def test_batch_is_predicted_once(aws, monkeypatch):
@@ -154,3 +156,19 @@ def test_bundle_refuses_older_xgboost_runtime(tiny_bundle_dir, tmp_path):
     (tmp_path / "bundle.json").write_text(json.dumps(spec))
     with pytest.raises(RuntimeError, match="Rebuild the Lambda layer"):
         InferenceBundle.load(tmp_path)
+
+
+def test_threshold_comes_from_bundle(aws, monkeypatch):
+    table, _, s3 = aws
+    monkeypatch.setattr(scorer._bundle, "threshold", 1.0)
+    scorer.lambda_handler({"Records": [_record("m1", _msg("C1", 0.35))]}, None)
+    table.put_item.assert_not_called()
+    pred = json.loads(gzip.decompress(s3.put_object.call_args.kwargs["Body"]).decode())
+    assert pred["alert"] is False and pred["attack_type"] == "Exploits"
+
+
+def test_metrics_report_alert_rate(aws, capsys):
+    records = [_record("a", _msg("C1", 0.35)), _record("b", _msg("C2", 0.65))]
+    scorer.lambda_handler({"Records": records}, None)
+    emf = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert emf["AlertRate"] == 0.5 and emf["FlowsScored"] == 2

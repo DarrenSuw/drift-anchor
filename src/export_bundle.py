@@ -1,14 +1,15 @@
 """
-Export the trained model + fitted transforms as a serving bundle.
+Export a trained ablation level as a serving bundle.
 
-    python -m src.export_bundle [--version xgb-l0-v1]
+    python -m src.export_bundle --level L6_live --version xgb-live-v2
 
 Reads (local, gitignored):
-    models/xgboost_baseline_v1.pkl   XGBClassifier (best ablation level)
+    models/levels/<level>.ubj        booster from src.train_select
+    results/eval_v2.json             validation-chosen threshold + calibration
     models/cat_encoder_v1.pkl        OrdinalEncoder(proto, service)
     models/state_encoder_v1.pkl      OrdinalEncoder(state)
-    models/scaler_v1.pkl             RobustScaler
-    models/encoder_v1.pkl            LabelEncoder (class order)
+    models/scaler_v1.pkl             RobustScaler (per-column; subset by level)
+    data/processed/train.parquet     raw training values -> drift reference
 
 Writes models/bundles/<version>/{model.ubj, bundle.json}. Pickles never
 leave this machine: the Lambda only sees native XGBoost + JSON.
@@ -22,18 +23,22 @@ import pickle
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import xgboost as xgb
 
 from src.config import (
-    BASELINE_FEATURES,
-    BASELINE_MODEL_PATH,
+    ABLATION_LADDER,
+    ATTACK_CATEGORIES,
     CAT_ENCODER_PATH,
-    ENCODER_PATH,
     MODELS_DIR,
+    PROCESSED_DIR,
     SCALER_PATH,
     STATE_ENCODER_PATH,
 )
 from src.inference.bundle import BUNDLE_SCHEMA, InferenceBundle
+from src.inference.drift import categorical_reference, numeric_reference
+from src.train_select import EVAL_PATH, LEVELS_DIR
 
 
 def _load(path: Path):
@@ -49,45 +54,68 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def export(version: str, out_root: Path = MODELS_DIR / "bundles") -> Path:
-    clf = _load(BASELINE_MODEL_PATH)
-    cat_enc = _load(CAT_ENCODER_PATH)
-    state_enc = _load(STATE_ENCODER_PATH)
-    scaler = _load(SCALER_PATH)
-    label_enc = _load(ENCODER_PATH)
+def drift_reference(features: list[str], categorical: set[str], decision: dict) -> dict:
+    raw = pd.read_parquet(PROCESSED_DIR / "train.parquet", columns=features)
+    refs = {f: categorical_reference(raw[f]) if f in categorical else numeric_reference(raw[f].to_numpy())
+            for f in features}
+    hist = decision["val_score_histogram"]
+    counts = np.asarray(hist["counts"], dtype=np.float64)
+    score_ref = {"type": "numeric", "edges": hist["edges"][1:-1],
+                 "proportions": (counts / counts.sum()).tolist()}
+    return {"source": "train split (features), val split (attack_score)",
+            "features": refs, "attack_score": score_ref}
 
-    booster = clf.get_booster()
-    n_features = booster.num_features()
-    if n_features != len(BASELINE_FEATURES):
-        raise SystemExit(
-            f"Saved model has {n_features} features; this exporter supports the "
-            f"L0_full feature set ({len(BASELINE_FEATURES)}). Re-train or extend the exporter."
-        )
-    best_iteration = int(clf.best_iteration)
-    class_names = label_enc.classes_.tolist()
+
+def export(level: str, version: str, out_root: Path = MODELS_DIR / "bundles") -> Path:
+    report = json.loads(EVAL_PATH.read_text())
+    result = report["levels"][level]
+    features = list(ABLATION_LADDER[level])
+    if result["features"] != features:
+        raise SystemExit(f"{EVAL_PATH.name} was produced for a different {level} feature list")
+
+    model_path = LEVELS_DIR / f"{level}.ubj"
+    booster = xgb.Booster()
+    booster.load_model(str(model_path))
+    best_iteration = int(booster.attr("best_iteration"))
 
     categorical: dict[str, list[str]] = {}
-    for enc in (cat_enc, state_enc):
+    for enc in (_load(CAT_ENCODER_PATH), _load(STATE_ENCODER_PATH)):
         for col, cats in zip(enc.feature_names_in_.tolist(), enc.categories_):
-            categorical[col] = [str(c) for c in cats.tolist()]
+            if col in features:
+                categorical[col] = [str(c) for c in cats.tolist()]
 
+    scaler = _load(SCALER_PATH)
+    keep = [i for i, c in enumerate(scaler.feature_names_in_) if c in features]
+
+    decision = result["decision"]
     spec = {
         "schema": BUNDLE_SCHEMA,
         "version": version,
-        "feature_names": list(BASELINE_FEATURES),
-        "class_names": class_names,
+        "feature_names": features,
+        "class_names": list(ATTACK_CATEGORIES),
         "categorical": categorical,
         "scaler": {
-            "columns": scaler.feature_names_in_.tolist(),
-            "center": scaler.center_.tolist(),
-            "scale": scaler.scale_.tolist(),
+            "columns": [str(scaler.feature_names_in_[i]) for i in keep],
+            "center": [float(scaler.center_[i]) for i in keep],
+            "scale": [float(scaler.scale_[i]) for i in keep],
         },
         "best_iteration": best_iteration,
+        "decision": {
+            "benign_class": "Normal",
+            "score": decision["score"],
+            "threshold": decision["threshold"],
+            "target_fpr": decision["target_fpr"],
+            "calibration": decision["calibration"],
+        },
+        "reference": drift_reference(features, set(categorical), decision),
         "metadata": {
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "ablation_level": "L0_full",
-            "source_model_sha256": _sha256(BASELINE_MODEL_PATH),
-            "num_boosted_rounds": booster.num_boosted_rounds(),
+            "ablation_level": level,
+            "selection": report["selection_metric"],
+            "val_operating_point": result["val"]["operating_points"][str(decision["target_fpr"])],
+            "test_operating_point": result["test"]["operating_points"][str(decision["target_fpr"])],
+            "test_macro_f1": result["test"]["macro_f1"],
+            "source_model_sha256": _sha256(model_path),
             # Serving must run this XGBoost version or newer (checked at load).
             "xgboost_version": xgb.__version__,
         },
@@ -95,12 +123,7 @@ def export(version: str, out_root: Path = MODELS_DIR / "bundles") -> Path:
 
     out_dir = out_root / version
     out_dir.mkdir(parents=True, exist_ok=True)
-    booster.feature_names = list(BASELINE_FEATURES)
-    booster.set_attr(
-        class_names=json.dumps(class_names),
-        bundle_version=version,
-        best_iteration=str(best_iteration),
-    )
+    booster.set_attr(bundle_version=version)
     booster.save_model(str(out_dir / "model.ubj"))
     (out_dir / "bundle.json").write_text(json.dumps(spec, indent=2), encoding="utf-8")
 
@@ -110,10 +133,12 @@ def export(version: str, out_root: Path = MODELS_DIR / "bundles") -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--version", default="xgb-l0-v1")
+    parser.add_argument("--level", help="ablation level (default: the validation-selected deployable)")
+    parser.add_argument("--version", required=True, help="bundle version, e.g. xgb-live-v2")
     args = parser.parse_args()
-    out_dir = export(args.version)
-    print(f"Bundle written to {out_dir}")
+    level = args.level or json.loads(EVAL_PATH.read_text())["selected_deployable"]
+    out_dir = export(level, args.version)
+    print(f"Bundle {args.version} ({level}) written to {out_dir}")
 
 
 if __name__ == "__main__":

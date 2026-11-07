@@ -13,7 +13,3 @@ output "sns_topic_arn" {
   value       = var.sns_topic_arn
 }
 
-output "sns_topic_name" {
-  description = "Name of the SNS alerts topic."
-  value       = var.sns_topic_name
-}

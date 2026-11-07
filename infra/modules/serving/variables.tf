@@ -38,8 +38,8 @@ variable "model_version" {
   type        = string
 }
 
-variable "attack_rate_alarm_threshold" {
-  description = "PredictedAttackRate (0-1) above which the drift-proxy alarm fires."
+variable "alert_rate_alarm_threshold" {
+  description = "AlertRate (0-1) above which the alarm fires."
   type        = number
 }
 
@@ -48,8 +48,13 @@ variable "sns_topic_arn" {
   type        = string
 }
 
-variable "sns_topic_name" {
-  description = "Name of the SNS alerts topic. Passed through to outputs."
+variable "ops_topic_arn" {
+  description = "SNS topic for pipeline alarms (bootstrap-owned)."
+  type        = string
+}
+
+variable "permissions_boundary_arn" {
+  description = "Boundary policy every role in this module carries."
   type        = string
 }
 

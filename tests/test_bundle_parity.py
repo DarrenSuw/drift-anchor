@@ -1,30 +1,31 @@
 """
-Training/serving parity for the exported inference bundle.
+Training/serving parity for the released inference bundle.
 
 Runs only where the gitignored artifacts exist (data/processed, models/):
-  1. bundle.transform(raw test rows) == preprocess.py output (L0_full_test)
-  2. bundle.predict_proba == XGBClassifier.predict_proba (the training object)
-  3. Macro F1 through the serving path reproduces the recorded L0 metric
-Regenerate the bundle with `python -m src.export_bundle` before running.
+  1. bundle.transform(raw test rows) == preprocess.py output for the level
+  2. serving-path decision reproduces the recorded test operating point and
+     macro F1 from results/eval_v2.json (threshold chosen on validation)
+  3. TreeSHAP contributions sum to the margin
+Regenerate with `python -m src.export_bundle --version <v>`.
 """
 import json
-import pickle
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 from sklearn.metrics import f1_score
 
-from src.config import BASELINE_FEATURES, BASELINE_MODEL_PATH, METRICS_PATH, PROCESSED_DIR, MODELS_DIR
+from src.config import MODELS_DIR, PROCESSED_DIR, RESULTS_DIR
 
-BUNDLE_DIR = MODELS_DIR / "bundles" / "xgb-l0-v1"
+VERSION = "xgb-live-v2"
+BUNDLE_DIR = MODELS_DIR / "bundles" / VERSION
 RAW_TEST = PROCESSED_DIR / "test.parquet"
 L0_TEST = PROCESSED_DIR / "L0_full_test.parquet"
 Y_TEST = PROCESSED_DIR / "y_test.parquet"
+EVAL = RESULTS_DIR / "eval_v2.json"
 
 pytestmark = pytest.mark.skipif(
-    not all(p.exists() for p in (BUNDLE_DIR / "bundle.json", RAW_TEST, L0_TEST, Y_TEST, BASELINE_MODEL_PATH)),
+    not all(p.exists() for p in (BUNDLE_DIR / "bundle.json", RAW_TEST, L0_TEST, Y_TEST, EVAL)),
     reason="local training artifacts / bundle not present",
 )
 
@@ -36,42 +37,48 @@ def bundle():
 
 
 @pytest.fixture(scope="module")
-def raw_records():
-    df = pd.read_parquet(RAW_TEST)[BASELINE_FEATURES]
-    return df.to_dict(orient="records")
+def recorded(bundle):
+    return json.loads(EVAL.read_text())["levels"][bundle.metadata["ablation_level"]]
 
 
 @pytest.fixture(scope="module")
-def X_train_side():
-    return pd.read_parquet(L0_TEST)[BASELINE_FEATURES].to_numpy(dtype=np.float32)
+def raw_records(bundle):
+    return pd.read_parquet(RAW_TEST)[bundle.feature_names].to_dict(orient="records")
 
 
-def test_transform_matches_preprocess(bundle, raw_records, X_train_side):
-    X_serve = bundle.transform(raw_records)
-    assert X_serve.shape == X_train_side.shape
-    np.testing.assert_allclose(X_serve, X_train_side, rtol=1e-6, atol=1e-6)
+@pytest.fixture(scope="module")
+def proba(bundle, raw_records):
+    return bundle.predict_proba(bundle.transform(raw_records))
 
 
-def test_probabilities_match_training_classifier(bundle, X_train_side):
-    with open(BASELINE_MODEL_PATH, "rb") as f:
-        clf = pickle.load(f)
-    n = 3000  # subset keeps the test fast; full split is covered by the F1 test
-    expected = clf.predict_proba(X_train_side[:n])
-    got = bundle.predict_proba(X_train_side[:n])
-    np.testing.assert_allclose(got, expected, rtol=1e-5, atol=1e-6)
+def test_transform_matches_preprocess(bundle, raw_records):
+    expected = pd.read_parquet(L0_TEST)[bundle.feature_names].to_numpy(dtype=np.float32)
+    np.testing.assert_allclose(bundle.transform(raw_records), expected, rtol=1e-6, atol=1e-6)
 
 
-def test_serving_path_reproduces_recorded_macro_f1(bundle, raw_records):
-    y_true = pd.read_parquet(Y_TEST)["class_name"].to_numpy()
-    proba = bundle.predict_proba(bundle.transform(raw_records))
-    y_pred = np.array(bundle.class_names)[proba.argmax(axis=1)]
-    macro = f1_score(y_true, y_pred, average="macro")
-    recorded = json.loads(Path(METRICS_PATH).read_text())["L0_full"]["macro_f1"]
-    assert macro == pytest.approx(recorded, abs=1e-5)
+def test_serving_decision_reproduces_recorded_operating_point(bundle, recorded, proba):
+    y = pd.read_parquet(Y_TEST)["class_name"].to_numpy()
+    op = recorded["test"]["operating_points"][str(recorded["decision"]["target_fpr"])]
+    assert bundle.threshold == op["threshold"]
+    alert = bundle.attack_score(proba) >= bundle.threshold
+    benign = y == bundle.benign_class
+    assert alert[~benign].mean() == pytest.approx(op["detection_rate"], abs=1e-9)
+    assert alert[benign].mean() == pytest.approx(op["fpr"], abs=1e-9)
 
 
-def test_contributions_sum_to_margin(bundle, X_train_side):
-    X = X_train_side[:20]
+def test_serving_path_reproduces_recorded_macro_f1(bundle, recorded, proba):
+    y = pd.read_parquet(Y_TEST)["class_name"].to_numpy()
+    pred = np.array(bundle.class_names)[proba.argmax(axis=1)]
+    assert f1_score(y, pred, average="macro") == pytest.approx(recorded["test"]["macro_f1"], abs=1e-6)
+
+
+def test_calibration_is_monotone(bundle):
+    s = np.linspace(0, 1, 101)
+    assert np.all(np.diff(bundle.attack_probability(s)) >= 0)
+
+
+def test_contributions_sum_to_margin(bundle, raw_records):
+    X = bundle.transform(raw_records[:20])
     contribs = bundle.contributions(X)
     margin = bundle.booster.predict(
         bundle._dmatrix(X), output_margin=True, iteration_range=bundle.iteration_range

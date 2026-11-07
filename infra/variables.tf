@@ -1,51 +1,52 @@
+# Every variable has a default: CI applies this stack with no secrets or
+# account-specific inputs (account id comes from the caller identity).
+
 variable "aws_region" {
-  description = "AWS region to deploy into. Defaults to ap-southeast-1 (Singapore, nearest to Malaysia)."
+  description = "AWS region to deploy into (ap-southeast-1, nearest to Malaysia)."
   type        = string
   default     = "ap-southeast-1"
 }
 
-variable "aws_account_id" {
-  description = "AWS account ID. Required — used to ensure globally unique S3 bucket names."
-  type        = string
-}
-
 variable "environment" {
-  description = "Deployment environment (dev / staging / prod). Included in resource tags."
+  description = "Deployment environment tag."
   type        = string
   default     = "dev"
 }
 
 variable "prefix" {
-  description = "Name prefix applied to all resource names. Change to deploy a parallel stack."
+  description = "Name prefix applied to all resource names."
   type        = string
   default     = "drift-anchor"
 }
 
 variable "alert_email" {
-  description = "Email address to subscribe to the SNS alerts topic. Leave empty to skip subscription."
+  description = "Optional email subscription to per-detection alerts (can be noisy). Pipeline alarms go to the bootstrap ops topic instead."
   type        = string
   default     = ""
 }
 
-variable "ml_layer_arn" {
-  description = "ARN of the Lambda Layer containing ML dependencies (see requirements-lambda.txt). Obtained by running scripts/build_layer.ps1 and copying the printed LayerVersionArn."
+variable "ml_layer_name" {
+  description = "Lambda layer with numpy + xgboost (scripts/build_layer.py --publish)."
   type        = string
+  default     = "drift-anchor-ml-deps"
 }
 
-variable "budget_email" {
-  description = "Email that receives AWS Budgets cost alerts (50%/100% actual, 100% forecast). Required."
-  type        = string
-
-  validation {
-    condition     = can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.budget_email))
-    error_message = "budget_email must be a valid email address."
-  }
-}
-
-variable "monthly_budget_usd" {
-  description = "Monthly account-wide cost budget in USD."
+variable "ml_layer_version" {
+  description = "Pinned layer version. Must ship xgboost >= the bundle's export version (checked at load)."
   type        = number
-  default     = 10
+  default     = 5
+}
+
+variable "model_version" {
+  description = "Released bundle to serve (scripts/release_model.py uploads it first; plan fails if absent)."
+  type        = string
+  default     = "xgb-live-v2"
+}
+
+variable "pipeline_enabled" {
+  description = "false = stop SQS polling and the daily drift job (zero idle requests); data is kept."
+  type        = bool
+  default     = true
 }
 
 variable "api_throttle_rate_limit" {
@@ -60,18 +61,6 @@ variable "api_throttle_burst_limit" {
   default     = 10
 }
 
-variable "model_version" {
-  description = "Inference bundle to release (models/bundles/<version>/ from src/export_bundle.py)."
-  type        = string
-  default     = "xgb-l0-v1"
-}
-
-variable "alert_threshold" {
-  description = "Minimum predicted-class probability for a non-Normal prediction to raise an alert. Uncalibrated (P2)."
-  type        = number
-  default     = 0.7
-}
-
 variable "scorer_max_concurrency" {
   description = "Maximum concurrent scorer invocations driven by SQS (minimum 2)."
   type        = number
@@ -79,7 +68,7 @@ variable "scorer_max_concurrency" {
 }
 
 variable "prediction_retention_days" {
-  description = "Days to keep the S3 prediction log."
+  description = "Days to keep the S3 prediction log (and drift reports)."
   type        = number
   default     = 90
 }
@@ -90,8 +79,20 @@ variable "log_retention_days" {
   default     = 14
 }
 
-variable "attack_rate_alarm_threshold" {
-  description = "PredictedAttackRate (0-1) above which the drift-proxy alarm fires."
+variable "alert_rate_alarm_threshold" {
+  description = "Share of flows alerting (0-1) above which the alarm fires. The threshold targets 1% on benign traffic."
   type        = number
   default     = 0.5
+}
+
+variable "drift_schedule" {
+  description = "EventBridge Scheduler expression (UTC) for the daily drift job."
+  type        = string
+  default     = "cron(30 1 * * ? *)"
+}
+
+variable "drift_psi_alarm_threshold" {
+  description = "MaxFeaturePSI above which the drift alarm fires (0.25 = major shift)."
+  type        = number
+  default     = 0.25
 }

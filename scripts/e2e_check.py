@@ -8,8 +8,9 @@ End-to-end check of the deployed pipeline against the offline model.
    flow ids (so a re-run never collides with earlier alerts).
 3. Predicts the same rows locally with the same bundle the scorer runs.
 4. Waits for the scorer, then checks the alerts table: every locally
-   expected alert must exist with the same class/confidence, and no flow that
-   should not alert may have an alert.
+   expected alert (attack_score >= the bundle's threshold) must exist with the
+   same attack type / calibrated confidence / score, and no flow that should
+   not alert may have an alert.
 
 Requires: deployed stack (terraform apply), AWS credentials, local
 data/processed/test.parquet and models/bundles/<version>/. Reads queue and
@@ -48,8 +49,7 @@ def tf_output(name: str) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=200)
-    ap.add_argument("--version", default="xgb-l0-v1")
-    ap.add_argument("--threshold", type=float, default=0.70)
+    ap.add_argument("--version", default="xgb-live-v2")
     ap.add_argument("--timeout", type=int, default=180, help="seconds to wait for alerts")
     ap.add_argument("--region", default="ap-southeast-1")
     args = ap.parse_args()
@@ -82,12 +82,13 @@ def main() -> int:
     } for i, rec in zip(idx, records)]
 
     proba = bundle.predict_proba(bundle.transform(records))
-    pred = proba.argmax(axis=1)
-    normal = bundle.class_names.index("Normal")
+    score = bundle.attack_score(proba)
+    kind = bundle.attack_type(proba)
+    conf = bundle.attack_probability(score)
     expected = {}
-    for m, p, row in zip(messages, pred, proba):
-        if p != normal and row[p] >= args.threshold:
-            expected[alert_id_for(m["flow_id"], bundle.version)] = (bundle.class_names[p], float(row[p]))
+    for m, s_, k, c in zip(messages, score, kind, conf):
+        if s_ >= bundle.threshold:
+            expected[alert_id_for(m["flow_id"], bundle.version)] = (bundle.class_names[k], float(c), float(s_))
     not_expected = [alert_id_for(m["flow_id"], bundle.version) for m in messages
                     if alert_id_for(m["flow_id"], bundle.version) not in expected]
 
@@ -100,7 +101,7 @@ def main() -> int:
             print(f"SQS send failures: {resp['Failed']}")
             return 1
     print(f"run {run}: sent {len(messages)} flows; expecting {len(expected)} alerts "
-          f"(threshold {args.threshold}, model {bundle.version})")
+          f"(threshold {bundle.threshold:.6f}, model {bundle.version})")
 
     table = boto3.resource("dynamodb", region_name=args.region).Table(table_name)
     found: dict[str, dict] = {}
@@ -115,13 +116,14 @@ def main() -> int:
             time.sleep(5)
 
     problems = []
-    for aid, (cls, conf) in expected.items():
+    for aid, (cls, conf, sc) in expected.items():
         item = found.get(aid)
         if item is None:
             problems.append(f"missing alert {aid} (expected {cls})")
-        elif item["predicted_class"] != cls or abs(float(item["confidence"]) - conf) > 1e-4:
+        elif (item["predicted_class"] != cls or abs(float(item["confidence"]) - conf) > 1e-4
+              or abs(float(item["attack_score"]) - sc) > 1e-4):
             problems.append(f"mismatch {aid}: cloud {item['predicted_class']} {item['confidence']}"
-                            f" vs local {cls} {conf:.6f}")
+                            f" {item['attack_score']} vs local {cls} {conf:.6f} {sc:.6f}")
         elif item.get("explanation_type") != "treeshap_per_flow" or not item.get("top_features"):
             problems.append(f"alert {aid} lacks per-flow explanation")
     spurious = [aid for aid in not_expected if table.get_item(Key={"alert_id": aid}).get("Item")]

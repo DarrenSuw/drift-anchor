@@ -19,22 +19,30 @@ resource "aws_s3_bucket_public_access_block" "model_store" {
   restrict_public_buckets = true
 }
 
-# Model release: Terraform uploads the exported bundle (src/export_bundle.py).
-# Changing var.model_version publishes a new prefix and repoints the scorer.
+resource "aws_s3_bucket_lifecycle_configuration" "model_store" {
+  bucket = aws_s3_bucket.model_store.id
+
+  rule {
+    id     = "expire-overwritten-bundles"
+    status = "Enabled"
+    filter {}
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+  }
+}
+
+# Model release: scripts/release_model.py uploads models/bundles/<version>/.
+# Changing var.model_version repoints the scorer; plan fails if the release
+# is missing, so infra can never point at a model that does not exist.
 locals {
   model_prefix = "models/${var.model_version}"
 }
 
-resource "aws_s3_object" "bundle_files" {
+data "aws_s3_object" "bundle" {
   for_each = toset(["bundle.json", "model.ubj"])
-
-  bucket = aws_s3_bucket.model_store.id
-  key    = "${local.model_prefix}/${each.key}"
-  source = "${var.bundle_dir}/${each.key}"
-  # source_hash, not etag: the 60 MB model uploads multipart, whose ETag is
-  # not an MD5, so etag caused a perpetual diff.
-  source_hash = filemd5("${var.bundle_dir}/${each.key}")
-  tags        = var.common_tags
+  bucket   = aws_s3_bucket.model_store.id
+  key      = "${local.model_prefix}/${each.key}"
 }
 
 # ─── S3 — data lake (prediction log for drift analysis / retraining) ────────
@@ -158,9 +166,10 @@ data "aws_iam_policy_document" "scorer" {
 }
 
 resource "aws_iam_role" "scorer" {
-  name               = "${var.prefix}-scorer-role"
-  assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
-  tags               = var.common_tags
+  name                 = "${var.prefix}-scorer-role"
+  assume_role_policy   = data.aws_iam_policy_document.lambda_assume_role.json
+  permissions_boundary = var.permissions_boundary_arn
+  tags                 = var.common_tags
 }
 
 resource "aws_iam_role_policy" "scorer" {
@@ -191,19 +200,21 @@ resource "aws_lambda_function" "scorer" {
 
   environment {
     variables = {
-      MODEL_BUCKET    = aws_s3_bucket.model_store.bucket
-      MODEL_PREFIX    = local.model_prefix
-      DATA_BUCKET     = aws_s3_bucket.data.bucket
-      ALERTS_TABLE    = aws_dynamodb_table.alerts.name
-      SNS_TOPIC_ARN   = var.alerts_topic_arn
-      ALERT_THRESHOLD = tostring(var.alert_threshold)
-      LOG_LEVEL       = "INFO"
+      MODEL_BUCKET  = aws_s3_bucket.model_store.bucket
+      MODEL_PREFIX  = local.model_prefix
+      DATA_BUCKET   = aws_s3_bucket.data.bucket
+      ALERTS_TABLE  = aws_dynamodb_table.alerts.name
+      SNS_TOPIC_ARN = var.alerts_topic_arn
+      LOG_LEVEL     = "INFO"
+      # Changes with the bundle contents, so a re-release under the same
+      # version name still recycles warm containers.
+      BUNDLE_ETAG = data.aws_s3_object.bundle["bundle.json"].etag
     }
   }
 
   tags = var.common_tags
 
-  depends_on = [aws_cloudwatch_log_group.scorer, aws_iam_role_policy.scorer, aws_s3_object.bundle_files]
+  depends_on = [aws_cloudwatch_log_group.scorer, aws_iam_role_policy.scorer]
 }
 
 resource "aws_lambda_event_source_mapping" "flow_queue" {
@@ -212,6 +223,8 @@ resource "aws_lambda_event_source_mapping" "flow_queue" {
   batch_size                         = 100
   maximum_batching_window_in_seconds = 5
   function_response_types            = ["ReportBatchItemFailures"]
+  # Off = no SQS long-polling at all (the only always-on request source).
+  enabled = var.pipeline_enabled
 
   scaling_config {
     # Caps concurrent scorers (and cold starts / spend) under a flood.

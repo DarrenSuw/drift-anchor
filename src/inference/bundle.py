@@ -3,7 +3,9 @@ Inference bundle: one directory = one deployable model release.
 
     <bundle_dir>/
         bundle.json   feature order, class order, categorical vocabularies,
-                      scaler parameters, best iteration, version, provenance
+                      scaler parameters, best iteration, alert decision
+                      (threshold + calibration chosen on validation data),
+                      drift reference distributions, version, provenance
         model.ubj     native XGBoost booster
 
 Produced by src/export_bundle.py from the training artifacts. The transform
@@ -20,7 +22,8 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import xgboost as xgb
 
-BUNDLE_SCHEMA = "drift-anchor/inference-bundle/v1"
+BUNDLE_SCHEMA = "drift-anchor/inference-bundle/v2"
+BUNDLE_FILES = ("bundle.json", "model.ubj")
 
 
 class FeatureError(ValueError):
@@ -46,6 +49,11 @@ class InferenceBundle:
     scaler_scale: np.ndarray
     best_iteration: int
     booster: xgb.Booster
+    benign_class: str
+    threshold: float                        # alert iff attack_score >= threshold
+    calibration_x: np.ndarray               # isotonic knots: attack_score -> P(attack)
+    calibration_y: np.ndarray
+    reference: dict[str, Any]               # drift reference (see inference.drift)
     metadata: dict[str, Any]
 
     # ── loading ──────────────────────────────────────────────────────────────
@@ -69,10 +77,23 @@ class InferenceBundle:
             scaler_scale=np.asarray(spec["scaler"]["scale"], dtype=np.float64),
             best_iteration=int(spec["best_iteration"]),
             booster=booster,
+            benign_class=spec["decision"]["benign_class"],
+            threshold=float(spec["decision"]["threshold"]),
+            calibration_x=np.asarray(spec["decision"]["calibration"]["x"], dtype=np.float64),
+            calibration_y=np.asarray(spec["decision"]["calibration"]["y"], dtype=np.float64),
+            reference=spec.get("reference", {}),
             metadata=spec.get("metadata", {}),
         )
         bundle._validate()
         return bundle
+
+    @classmethod
+    def from_s3(cls, s3, bucket: str, prefix: str, cache_dir: str | Path) -> "InferenceBundle":
+        local = Path(cache_dir) / prefix.strip("/").replace("/", "_")
+        local.mkdir(parents=True, exist_ok=True)
+        for name in BUNDLE_FILES:
+            s3.download_file(bucket, f"{prefix.strip('/')}/{name}", str(local / name))
+        return cls.load(local)
 
     def _validate(self) -> None:
         exported = self.metadata.get("xgboost_version")
@@ -95,6 +116,14 @@ class InferenceBundle:
         if len(self.scaler_center) != len(self.scaled_columns) or \
                 len(self.scaler_scale) != len(self.scaled_columns):
             raise ValueError("Scaler parameter length mismatch")
+        if self.benign_class not in self.class_names:
+            raise ValueError(f"benign class {self.benign_class!r} not in class_names")
+        if not 0.0 <= self.threshold <= 1.0:
+            raise ValueError(f"threshold {self.threshold} outside [0, 1]")
+        if len(self.calibration_x) != len(self.calibration_y) or len(self.calibration_x) < 2:
+            raise ValueError("calibration needs matching x/y knots")
+        self.benign_idx = self.class_names.index(self.benign_class)
+        self.attack_idx = np.array([i for i in range(len(self.class_names)) if i != self.benign_idx])
         self._index = {name: i for i, name in enumerate(self.feature_names)}
         self._vocab = {col: {v: float(i) for i, v in enumerate(vals)}
                        for col, vals in self.categorical.items()}
@@ -141,6 +170,18 @@ class InferenceBundle:
         proba = np.asarray(proba).reshape(len(X), len(self.class_names))
         return proba
 
+    # ── alert decision ───────────────────────────────────────────────────────
+    def attack_score(self, proba: np.ndarray) -> np.ndarray:
+        return 1.0 - proba[:, self.benign_idx]
+
+    def attack_probability(self, score: np.ndarray) -> np.ndarray:
+        """Isotonic-calibrated P(attack), fitted on validation data."""
+        return np.interp(score, self.calibration_x, self.calibration_y)
+
+    def attack_type(self, proba: np.ndarray) -> np.ndarray:
+        """Most likely attack class per row (ignores the benign class)."""
+        return self.attack_idx[np.argmax(proba[:, self.attack_idx], axis=1)]
+
     def contributions(self, X: np.ndarray) -> np.ndarray:
         """
         Per-flow TreeSHAP contributions, shape (n, n_classes, n_features + 1);
@@ -151,8 +192,11 @@ class InferenceBundle:
         )
         return np.asarray(contribs).reshape(len(X), len(self.class_names), len(self.feature_names) + 1)
 
-    def top_contributions(self, contrib_row: np.ndarray, class_idx: int, k: int = 5) -> list[dict]:
-        """Top-k features pushing this flow toward class_idx (by |SHAP value|)."""
-        values = contrib_row[class_idx, :-1]
-        order = np.argsort(-np.abs(values))[:k]
+    def top_contributions(self, contrib_row: np.ndarray, k: int = 5) -> list[dict]:
+        """
+        Top-k features behind the alert decision: TreeSHAP on the benign
+        class margin, negated, so positive = pushes the flow away from benign.
+        """
+        values = -contrib_row[self.benign_idx, :-1]
+        order = np.argsort(-values)[:k]
         return [{"feature": self.feature_names[i], "shap": float(values[i])} for i in order]

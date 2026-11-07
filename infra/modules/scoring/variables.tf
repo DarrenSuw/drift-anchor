@@ -38,14 +38,14 @@ variable "model_version" {
   type        = string
 }
 
-variable "bundle_dir" {
-  description = "Local directory containing bundle.json and model.ubj for model_version."
-  type        = string
+variable "pipeline_enabled" {
+  description = "Whether the scorer polls the queue."
+  type        = bool
 }
 
-variable "alert_threshold" {
-  description = "Minimum predicted-class probability for a non-Normal prediction to raise an alert."
-  type        = number
+variable "permissions_boundary_arn" {
+  description = "Boundary policy every role in this module carries (from infra/bootstrap)."
+  type        = string
 }
 
 variable "scorer_timeout_seconds" {
