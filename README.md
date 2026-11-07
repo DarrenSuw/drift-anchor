@@ -268,10 +268,16 @@ API Gateway HTTP API (IAM auth) ─> API Lambda: GET /alerts, GET /alerts/{id}, 
   offline model's predictions.
 
 ```bash
+python scripts/build_layer.py --publish --s3-bucket <model bucket>   # numpy + xgboost-cpu, no Docker
 python -m src.export_bundle
 cd infra && terraform init && terraform apply   # values in infra/terraform.tfvars (gitignored)
 python scripts/e2e_check.py --n 200
 ```
+
+The layer's XGBoost must be at least the version that exported the bundle
+(`bundle.json` records it; the scorer refuses to load otherwise). An older
+3.0.x runtime silently drops the per-class `base_score` vector and shifts
+every probability — the end-to-end check caught exactly that.
 
 The API is IAM-authorised: sign requests with SigV4 (e.g. `awscurl --service execute-api`).
 

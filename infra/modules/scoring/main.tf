@@ -31,8 +31,10 @@ resource "aws_s3_object" "bundle_files" {
   bucket = aws_s3_bucket.model_store.id
   key    = "${local.model_prefix}/${each.key}"
   source = "${var.bundle_dir}/${each.key}"
-  etag   = filemd5("${var.bundle_dir}/${each.key}")
-  tags   = var.common_tags
+  # source_hash, not etag: the 60 MB model uploads multipart, whose ETag is
+  # not an MD5, so etag caused a perpetual diff.
+  source_hash = filemd5("${var.bundle_dir}/${each.key}")
+  tags        = var.common_tags
 }
 
 # ─── S3 — data lake (prediction log for drift analysis / retraining) ────────

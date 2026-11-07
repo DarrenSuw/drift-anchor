@@ -22,6 +22,8 @@ import pickle
 from datetime import datetime, timezone
 from pathlib import Path
 
+import xgboost as xgb
+
 from src.config import (
     BASELINE_FEATURES,
     BASELINE_MODEL_PATH,
@@ -86,6 +88,8 @@ def export(version: str, out_root: Path = MODELS_DIR / "bundles") -> Path:
             "ablation_level": "L0_full",
             "source_model_sha256": _sha256(BASELINE_MODEL_PATH),
             "num_boosted_rounds": booster.num_boosted_rounds(),
+            # Serving must run this XGBoost version or newer (checked at load).
+            "xgboost_version": xgb.__version__,
         },
     }
 

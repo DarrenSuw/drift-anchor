@@ -144,3 +144,13 @@ def test_unknown_category_encodes_like_training(tiny_bundle_dir):
     X = bundle.transform([raw_features(0.5, proto="sctp"), raw_features(0.5, proto="udp")])
     proto_idx = bundle.feature_names.index("proto")
     assert X[0, proto_idx] == -1.0 and X[1, proto_idx] == 1.0
+
+
+def test_bundle_refuses_older_xgboost_runtime(tiny_bundle_dir, tmp_path):
+    import shutil
+    spec = json.loads((tiny_bundle_dir / "bundle.json").read_text())
+    spec["metadata"]["xgboost_version"] = "99.0.0"
+    shutil.copy(tiny_bundle_dir / "model.ubj", tmp_path / "model.ubj")
+    (tmp_path / "bundle.json").write_text(json.dumps(spec))
+    with pytest.raises(RuntimeError, match="Rebuild the Lambda layer"):
+        InferenceBundle.load(tmp_path)

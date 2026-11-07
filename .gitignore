@@ -51,3 +51,6 @@ infra/*.tfvars
 
 # Terraform-built Lambda zip
 infra/.build/
+
+# Local build output
+/.build/
