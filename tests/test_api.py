@@ -57,10 +57,24 @@ def test_list_alerts_queries_day_index_newest_first(table):
     table.scan.assert_not_called()
 
 
-@pytest.mark.parametrize("query", [{"day": "07-11-2026"}, {"limit": "ten"}, {"next": "!!notbase64"}])
+def _token(key: dict) -> str:
+    return base64.urlsafe_b64encode(json.dumps(key).encode()).decode()
+
+
+@pytest.mark.parametrize("query", [
+    {"day": "07-11-2026"},
+    {"limit": "ten"},
+    {"next": "!!notbase64"},
+    # Right field names, wrong types: these used to reach DynamoDB and fail
+    # there, turning a bad request into a 500.
+    {"next": _token({"alert_id": AID, "day": "2026-11-07", "ts_ms": "five"})},
+    {"next": _token({"alert_id": 1, "day": "2026-11-07", "ts_ms": 5})},
+    {"next": _token({"alert_id": AID, "day": None, "ts_ms": 5})},
+])
 def test_list_alerts_rejects_bad_params(table, query):
     resp = api.lambda_handler(_event("GET /alerts", query=query), None)
     assert resp["statusCode"] == 400
+    table.query.assert_not_called()
 
 
 def test_get_alert_found_and_missing(table):
@@ -88,6 +102,13 @@ def test_feedback_records_verdict_and_caller(table, b64):
     json.dumps({"alert_id": AID, "verdict": "maybe"}),
     json.dumps({"alert_id": "short", "verdict": "true_positive"}),
     json.dumps({"alert_id": AID, "verdict": "true_positive", "note": "x" * 1001}),
+    # Valid JSON of the wrong type: an unhashable verdict used to raise
+    # TypeError inside the set test and surface as a 500.
+    json.dumps({"alert_id": AID, "verdict": []}),
+    json.dumps({"alert_id": AID, "verdict": {}}),
+    json.dumps({"alert_id": AID, "verdict": 1}),
+    json.dumps({"alert_id": ["x"], "verdict": "true_positive"}),
+    json.dumps({"alert_id": AID, "verdict": "true_positive", "note": 5}),
 ])
 def test_feedback_validation(table, body):
     assert api.lambda_handler(_event("POST /feedback", body=body), None)["statusCode"] == 400

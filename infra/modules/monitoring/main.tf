@@ -153,7 +153,28 @@ resource "aws_scheduler_schedule" "drift" {
   }
 }
 
-# ─── Alarm ───────────────────────────────────────────────────────────────────
+# ─── Alarms ──────────────────────────────────────────────────────────────────
+# A failed run emits no PSI at all, and the drift alarm below treats missing
+# data as healthy — so without this one, drift monitoring could stay broken
+# indefinitely and look fine. Scheduler retries twice before this fires.
+resource "aws_cloudwatch_metric_alarm" "drift_job_failed" {
+  alarm_name          = "${var.prefix}-drift-job-failed"
+  alarm_description   = "The daily drift job errored, so PSI for that day was never computed — check /aws/lambda/${var.prefix}-drift."
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  metric_name         = "Errors"
+  namespace           = "AWS/Lambda"
+  period              = 86400
+  statistic           = "Sum"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [var.ops_topic_arn]
+  dimensions = {
+    FunctionName = aws_lambda_function.drift.function_name
+  }
+  tags = var.common_tags
+}
+
 resource "aws_cloudwatch_metric_alarm" "feature_drift" {
   alarm_name          = "${var.prefix}-feature-drift"
   alarm_description   = "A served feature's daily PSI vs training exceeds the threshold — read reports/drift/ for which one."

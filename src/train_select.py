@@ -21,9 +21,11 @@ report with python -m src.report_eval.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -54,6 +56,14 @@ SCORE_BINS = np.linspace(0.0, 1.0, 21)
 
 NORMAL = ATTACK_CATEGORIES.index("Normal")
 ATTACK_IDX = [i for i in range(NUM_CLASSES) if i != NORMAL]
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def load_split(split: str) -> tuple[pd.DataFrame, np.ndarray]:
@@ -131,17 +141,27 @@ def ece(prob: np.ndarray, outcome: np.ndarray, bins: int = 10) -> float:
     return float(total)
 
 
-def split_metrics(proba: np.ndarray, y: np.ndarray) -> dict:
+def split_metrics(proba: np.ndarray, y: np.ndarray, alert_threshold: float) -> dict:
+    """Attack-type accuracy depends on which attacks you count, so report both
+    cuts explicitly: a nominal 0.5 and the threshold actually deployed. At
+    ~0.956 the deployed cut admits far fewer attacks, so the 0.5 figure is the
+    more flattering one and must never be quoted as the alerting accuracy."""
     pred = np.argmax(proba, axis=1)
     per_class = f1_score(y, pred, labels=range(NUM_CLASSES), average=None, zero_division=0)
     benign = y == NORMAL
-    detected = (~benign) & (attack_score(proba) >= 0.5)
+    score = attack_score(proba)
+
+    def type_accuracy(cut: float) -> float | None:
+        hit = (~benign) & (score >= cut)
+        return float((attack_type(proba[hit]) == y[hit]).mean()) if hit.any() else None
+
     return {
         "macro_f1": float(per_class.mean()),
         "per_class_f1": {c: round(float(f), 6) for c, f in zip(ATTACK_CATEGORIES, per_class)},
         "argmax_fpr_normal": float((pred[benign] != NORMAL).mean()),
-        "attack_type_accuracy_on_detected": float(
-            (attack_type(proba[detected]) == y[detected]).mean()) if detected.any() else None,
+        "attack_type_accuracy_at_score_0.5": type_accuracy(0.5),
+        "attack_type_accuracy_on_alerted": type_accuracy(alert_threshold),
+        "attack_type_accuracy_alert_threshold": alert_threshold,
     }
 
 
@@ -176,7 +196,8 @@ def run_level(level: str, data: dict, w: np.ndarray) -> dict:
     booster.set_attr(best_iteration=str(clf.best_iteration), ablation_level=level,
                      class_names=json.dumps(ATTACK_CATEGORIES))
     LEVELS_DIR.mkdir(parents=True, exist_ok=True)
-    booster.save_model(str(LEVELS_DIR / f"{level}.ubj"))
+    model_path = LEVELS_DIR / f"{level}.ubj"
+    booster.save_model(str(model_path))
 
     p_val, p_test = clf.predict_proba(Xva), clf.predict_proba(Xte)
     s_val, s_test = attack_score(p_val), attack_score(p_test)
@@ -193,12 +214,15 @@ def run_level(level: str, data: dict, w: np.ndarray) -> dict:
         "features": cols,
         "best_iteration": int(clf.best_iteration),
         "train_seconds": round(seconds, 1),
+        # Binds this report to the exact booster it describes; src.export_bundle
+        # refuses to export a model the report was not written for.
+        "model_sha256": sha256_file(model_path),
         "val": {
-            **split_metrics(p_val, yva),
+            **split_metrics(p_val, yva, deploy_t),
             "operating_points": {str(f): operating_point(s_val, yva, t) for f, t in val_thresholds.items()},
         },
         "test": {
-            **split_metrics(p_test, yte),
+            **split_metrics(p_test, yte, deploy_t),
             # Thresholds come from val; test only reports what they do.
             "operating_points": {str(f): operating_point(s_test, yte, t) for f, t in val_thresholds.items()},
             "bootstrap_at_deploy_threshold": bootstrap(p_test, yte, deploy_t),

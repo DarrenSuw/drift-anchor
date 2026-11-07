@@ -21,6 +21,21 @@ def ci(pair: list[float], digits: int = 1) -> str:
     return f"[{pct(pair[0], digits)}, {pct(pair[1], digits)}]"
 
 
+def _attack_type_accuracy_line(test: dict) -> str:
+    """Name the cutoff. Accuracy among attacks scoring >= 0.5 is not accuracy
+    among the attacks that actually alert, and the deployed cutoff is much
+    higher, so an unqualified figure reads as better than the system is."""
+    at_half = test.get("attack_type_accuracy_at_score_0.5")
+    on_alerted = test.get("attack_type_accuracy_on_alerted")
+    threshold = test.get("attack_type_accuracy_alert_threshold")
+    line = (f"Attack-type accuracy among attacks scoring >= 0.5 (not the deployed "
+            f"cutoff): {pct(at_half)}.")
+    if on_alerted is not None and threshold is not None:
+        line += (f" Among attacks that actually alert (score >= {threshold:.6f}): "
+                 f"{pct(on_alerted)}.")
+    return line
+
+
 def render(report: dict) -> str:
     levels = report["levels"]
     target = str(report["deploy_target_fpr"])
@@ -79,8 +94,9 @@ def render(report: dict) -> str:
         f"after isotonic (fitted on val) {c['test']['attack_score_ece_calibrated']:.4f}. "
         f"Alert `confidence` in the API is the calibrated value.",
         "",
-        f"Attack-type accuracy among detected attacks: "
-        f"{pct(c['test']['attack_type_accuracy_on_detected'])}. Macro F1 95% CI: "
+        _attack_type_accuracy_line(c["test"]),
+        "",
+        f"Macro F1 95% CI: "
         f"{c['test']['bootstrap_at_deploy_threshold']['macro_f1_95ci'][0]:.4f} - "
         f"{c['test']['bootstrap_at_deploy_threshold']['macro_f1_95ci'][1]:.4f}.",
         "",

@@ -14,6 +14,7 @@ checks that against the saved processed splits.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,7 +24,17 @@ import numpy as np
 import xgboost as xgb
 
 BUNDLE_SCHEMA = "drift-anchor/inference-bundle/v2"
-BUNDLE_FILES = ("bundle.json", "model.ubj")
+# Upload order: the model first, the spec that names its hash last, so a
+# reader never sees a spec whose model has not landed yet.
+BUNDLE_FILES = ("model.ubj", "bundle.json")
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 class FeatureError(ValueError):
@@ -64,8 +75,22 @@ class InferenceBundle:
         if spec.get("schema") != BUNDLE_SCHEMA:
             raise ValueError(f"Unsupported bundle schema: {spec.get('schema')!r}")
 
+        # The two files are uploaded separately, so a half-finished or forced
+        # re-release can pair a new threshold with an old booster. The feature
+        # count alone would not notice: refuse unless the model is the exact
+        # one this spec was written for.
+        model_path = bundle_dir / "model.ubj"
+        expected = (spec.get("metadata") or {}).get("model_sha256")
+        if expected:
+            actual = _file_sha256(model_path)
+            if actual != expected:
+                raise ValueError(
+                    f"model.ubj does not belong to this bundle.json "
+                    f"(sha256 {actual[:12]}, spec expects {expected[:12]})"
+                )
+
         booster = xgb.Booster()
-        booster.load_model(str(bundle_dir / "model.ubj"))
+        booster.load_model(str(model_path))
 
         bundle = cls(
             version=spec["version"],

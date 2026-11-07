@@ -92,7 +92,12 @@ def main() -> None:
     zip_path = build()
     if args.publish:
         arn = publish(zip_path, args.name, args.region, args.s3_bucket)
-        print(f"LayerVersionArn: {arn}\nSet ml_layer_arn in infra/terraform.tfvars and apply.")
+        # The stack builds the ARN from name + version; setting the old
+        # ml_layer_arn would be silently ignored and keep the previous layer.
+        version = arn.rsplit(":", 1)[-1]
+        print(f"LayerVersionArn: {arn}\n"
+              f"Set ml_layer_name = \"{args.name}\" and ml_layer_version = {version} "
+              f"in infra/variables.tf (or -var) and apply.")
 
 
 if __name__ == "__main__":

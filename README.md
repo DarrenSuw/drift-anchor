@@ -272,13 +272,22 @@ EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs trai
   `scripts/e2e_check.py` asserts the deployed alerts equal offline predictions.
 - **Decision travels with the model** — threshold and calibration are in
   `bundle.json`, so a model and its operating point can never be mismatched.
+  The spec also names its booster's sha256, and the loader refuses any other
+  pairing, so a half-finished or forced re-release cannot serve a new
+  threshold against an old model.
 - **Idempotency** — `alert_id = sha256(flow_id | model_version)[:32]` with a
-  conditional put; redelivery never duplicates alerts or notifications.
+  conditional put; redelivery never duplicates alerts or notifications. If the
+  prediction log fails to write, the whole batch is retried rather than
+  acknowledged (benign flows exist nowhere else), and the drift reader keeps
+  one row per `flow_id` so a replay cannot skew PSI or the alert rate.
 - **Explanations** — per-flow TreeSHAP on the benign-class margin (features
   pushing the flow *away from benign*), from native XGBoost.
 - **Drift** — daily PSI of every served feature and of the attack score
   against the training reference stored in the bundle, plus observed precision
-  from analyst feedback. `MaxFeaturePSI > 0.25` alarms.
+  from analyst feedback over a trailing 7-day window, so a verdict recorded
+  days after the alert still lands in a report. `MaxFeaturePSI > 0.25` alarms,
+  and a separate alarm fires if the job itself errors — a failed run emits no
+  PSI, which would otherwise look exactly like "no drift".
 - **Version guard** — the layer's XGBoost must be ≥ the export version (an
   older 3.0.x silently drops the per-class `base_score`; e2e caught it).
 
@@ -294,7 +303,10 @@ Two Terraform stacks, state in S3 with native locking (`use_lockfile`):
 CI (`.github/workflows/ci.yml`): tests + `terraform validate` on every push;
 on pull requests a **read-only** OIDC role posts `terraform plan` to the job
 summary; on `main` the deploy role applies behind the `production`
-environment. No AWS keys are stored in GitHub. The deploy role can create
+environment. No AWS keys are stored in GitHub. CI owns `app/` in the state
+bucket only — everything under `bootstrap/` is explicitly denied to it, so a
+compromised deploy job cannot rewrite the admin stack's own state (and with
+it, its own permissions). The deploy role can create
 IAM roles only named `drift-anchor-*` *and* carrying the workload permissions
 boundary, cannot touch its own roles, the boundary, the budget or the state
 bucket.
@@ -306,7 +318,7 @@ bucket.
 | Lambda | 1M requests, 400k GB-s / month | scorer, API, daily drift job |
 | SQS | 1M requests / month | idle long-polling ≈ 650k / month; `pipeline_enabled = false` stops it |
 | DynamoDB on-demand | 25 GB storage; pay per request | $0 idle; alerts expire after 30 days (TTL) |
-| CloudWatch | 10 custom metrics, 10 alarms, 5 GB logs | 8 metrics, 4 alarms, 14-day log retention |
+| CloudWatch | 10 custom metrics, 10 alarms, 5 GB logs | 8 metrics, 5 alarms, 14-day log retention |
 | SNS | 1M publishes, 1,000 emails | alerts + ops alarms |
 | EventBridge Scheduler | 14M invocations / month | 30 |
 | S3 | — (12-month tier only) | ~70 MB model + small logs ≈ $0.002/month; old model versions expire after 30 days, predictions after 90 |
