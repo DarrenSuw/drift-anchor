@@ -175,6 +175,30 @@ data "aws_iam_policy_document" "boundary" {
     ]
     resources = ["*"]
   }
+
+  # Denying the deploy role itself is not enough: it may create roles that
+  # carry this boundary, and the allow above would let such a role write
+  # Terraform state. CI could then reach the admin stack through a workload
+  # role instead of its own identity. A boundary caps every role made with
+  # it, so the deny belongs here as well. No workload touches state.
+  statement {
+    sid     = "NeverTouchTerraformState"
+    effect  = "Deny"
+    actions = ["s3:*"]
+    resources = [
+      aws_s3_bucket.state.arn,
+      "${aws_s3_bucket.state.arn}/*",
+    ]
+  }
+
+  # Same reasoning for identity: a boundary-carrying role must never be able
+  # to grant permissions, to itself or anything else.
+  statement {
+    sid       = "NeverGrantPermissions"
+    effect    = "Deny"
+    actions   = ["iam:*", "sts:AssumeRole"]
+    resources = ["*"]
+  }
 }
 
 resource "aws_iam_policy" "boundary" {
@@ -315,20 +339,25 @@ data "aws_iam_policy_document" "gha_deploy_iam" {
     resources = ["*"]
   }
 
+  # Bucket-level settings that could expose or expire state indirectly —
+  # handing access to another principal counts as reaching the state.
   statement {
     sid    = "ProtectStateBucket"
     effect = "Deny"
     actions = [
       "s3:DeleteBucket", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy",
       "s3:PutLifecycleConfiguration", "s3:PutBucketVersioning",
+      "s3:PutBucketAcl", "s3:PutBucketOwnershipControls",
+      "s3:PutBucketPublicAccessBlock", "s3:PutReplicationConfiguration",
     ]
     resources = [aws_s3_bucket.state.arn]
   }
 
   # PowerUserAccess grants full S3 on objects, so bucket-level denies are not
   # enough: without this, a compromised deploy job could rewrite the admin
-  # stack's own state (and its lock) and then grant itself anything.
-  # CI owns app/* only; everything under bootstrap/ is off limits.
+  # stack's own state (and its lock) and then grant itself anything. This
+  # bucket holds exactly two prefixes, app/ and bootstrap/ — CI owns the
+  # first, including its .tflock, and is denied the second outright.
   statement {
     sid       = "NeverTouchBootstrapState"
     effect    = "Deny"
