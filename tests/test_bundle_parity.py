@@ -17,7 +17,7 @@ from sklearn.metrics import f1_score
 
 from src.config import MODELS_DIR, PROCESSED_DIR, RESULTS_DIR
 
-VERSION = "xgb-live-v2"
+VERSION = "xgb-live-v2.1"
 BUNDLE_DIR = MODELS_DIR / "bundles" / VERSION
 RAW_TEST = PROCESSED_DIR / "test.parquet"
 L0_TEST = PROCESSED_DIR / "L0_full_test.parquet"
