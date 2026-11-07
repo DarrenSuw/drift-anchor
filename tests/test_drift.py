@@ -113,8 +113,38 @@ def test_read_predictions_keeps_one_row_per_flow(monkeypatch):
     s3.get_object.side_effect = [{"Body": io.BytesIO(first)}, {"Body": io.BytesIO(retry)}]
     monkeypatch.setattr(drift, "s3", s3)
 
-    got = drift.read_predictions("2026-11-07", "v-test")
+    got, synthetic = drift.read_predictions("2026-11-07", "v-test")
     assert [r["flow_id"] for r in got] == ["f1", "f2"]
+    assert synthetic == 0
+
+
+def test_synthetic_traffic_stays_out_of_drift_and_precision(monkeypatch):
+    """The deploy smoke test sends training-distribution flows, half of them
+    attacks, under an e2e- sensor. Counted as real traffic, every deploy
+    would pull PSI toward zero and precision toward the test sample."""
+    rows = [{"flow_id": "real", "sensor_id": "zeek-1", "model_version": "v", "attack_score": 0.1},
+            {"flow_id": "e2e-ab:1", "sensor_id": "e2e-ab", "model_version": "v", "attack_score": 0.99}]
+    s3 = MagicMock()
+    s3.get_paginator.return_value.paginate.return_value = [
+        {"Contents": [{"Key": "predictions/dt=2026-11-07/a.jsonl.gz"}]}]
+    s3.get_object.return_value = {
+        "Body": io.BytesIO(gzip.compress("\n".join(json.dumps(r) for r in rows).encode()))}
+    table = MagicMock()
+    table.query.return_value = {"Items": [
+        {"model_version": "v", "sensor_id": "zeek-1", "feedback_verdict": "false_positive"},
+        {"model_version": "v", "sensor_id": "e2e-ab", "feedback_verdict": "true_positive"},
+    ]}
+    ddb = MagicMock()
+    ddb.Table.return_value = table
+    monkeypatch.setattr(drift, "s3", s3)
+    monkeypatch.setattr(drift, "ddb", ddb)
+
+    got, synthetic = drift.read_predictions("2026-11-07", "v")
+    assert [r["flow_id"] for r in got] == ["real"] and synthetic == 1
+
+    fb = drift.feedback_summary("2026-11-07", "v", lookback_days=1)
+    assert fb["alerts"] == 1 and fb["synthetic_alerts_excluded"] == 1
+    assert fb["observed_precision"] == 0.0
 
 
 def test_feedback_summary_covers_a_trailing_window(monkeypatch):

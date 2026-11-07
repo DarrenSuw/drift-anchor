@@ -112,3 +112,20 @@ jobs:
           terraform_wrapper: false
       - run: terraform -chdir=infra init -input=false
       - run: terraform -chdir=infra apply -input=false -auto-approve -no-color
+      # A green apply only proves AWS accepted the config. This proves the
+      # pipeline works: committed flows go through the real queue and scorer,
+      # and every alert must match what the released bundle predicts offline.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Smoke test the deployed pipeline
+        env:
+          AWS_DEFAULT_REGION: ${{ env.AWS_REGION }}
+        run: >-
+          python scripts/e2e_check.py
+          --fixture tests/fixtures/smoke_flows.json
+          --bundle-source s3
+          --timeout 300
