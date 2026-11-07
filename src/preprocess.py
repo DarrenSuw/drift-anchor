@@ -133,12 +133,13 @@ def encode_labels(
     le = LabelEncoder()
     le.fit(train[TARGET_COL])
 
-    # Verify against config.ATTACK_CATEGORIES — both directions
-    encoder_classes = sorted(le.classes_.tolist())
-    config_classes  = sorted(ATTACK_CATEGORIES)
+    # Verify against config.ATTACK_CATEGORIES — membership AND order.
+    # Order matters: the serving path decodes model output indices with
+    # ATTACK_CATEGORIES, so index i here must mean the same class there.
+    encoder_classes = le.classes_.tolist()
 
-    in_encoder_not_config = set(le.classes_) - set(ATTACK_CATEGORIES)
-    in_config_not_encoder = set(ATTACK_CATEGORIES) - set(le.classes_)
+    in_encoder_not_config = set(encoder_classes) - set(ATTACK_CATEGORIES)
+    in_config_not_encoder = set(ATTACK_CATEGORIES) - set(encoder_classes)
 
     if in_encoder_not_config or in_config_not_encoder:
         raise ValueError(
@@ -146,7 +147,13 @@ def encode_labels(
             f"  In encoder but not config : {sorted(in_encoder_not_config)}\n"
             f"  In config but not encoder : {sorted(in_config_not_encoder)}"
         )
-    ok("LabelEncoder classes_ exactly matches config.ATTACK_CATEGORIES.")
+    if encoder_classes != list(ATTACK_CATEGORIES):
+        raise ValueError(
+            "LabelEncoder class ORDER differs from config.ATTACK_CATEGORIES.\n"
+            f"  encoder: {encoder_classes}\n"
+            f"  config : {list(ATTACK_CATEGORIES)}"
+        )
+    ok("LabelEncoder classes_ matches config.ATTACK_CATEGORIES (names and order).")
 
     print(f"  Class mapping:")
     for idx, cls in enumerate(le.classes_):

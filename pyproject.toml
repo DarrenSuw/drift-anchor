@@ -1,0 +1,12 @@
+[project]
+name = "drift-anchor"
+version = "0.1.0"
+description = "Network intrusion detection on UNSW-NB15 with a Zeek ingestion layer and AWS serverless scoring"
+requires-python = ">=3.12,<3.13"
+license = "MIT"
+# Exact dependency pins live in requirements.txt (dev/CI) and
+# requirements-lambda.txt (Lambda layer).
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

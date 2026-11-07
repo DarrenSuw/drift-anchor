@@ -1,0 +1,1 @@
+{"Records":[{"messageId":"test-manual-2","body":"{\"service\":\"ssh\",\"resp_bytes\":0,\"id.resp_h\":\"10.0.0.100\",\"resp_pkts\":0,\"id.resp_p\":22,\"id.orig_h\":\"10.0.0.5\",\"id.orig_p\":4444,\"orig_bytes\":120,\"duration\":0.05,\"proto\":\"tcp\",\"ts\":1791226826.45145,\"orig_pkts\":8,\"conn_state\":\"S0\"}"}]}

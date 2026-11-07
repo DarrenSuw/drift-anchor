@@ -10,10 +10,15 @@ echo "==> Creating build directory..."
 mkdir -p build/python
 
 echo "==> Installing dependencies into build/python using Lambda runtime image..."
+# --entrypoint pip: the Lambda base image's default entrypoint starts the
+# runtime emulator instead of running the command passed to it.
+# Dependencies come from requirements-lambda.txt (exact pins).
 docker run --rm \
+  --entrypoint pip \
   -v "$(pwd)/build:/build" \
+  -v "$(pwd)/requirements-lambda.txt:/requirements-lambda.txt:ro" \
   public.ecr.aws/lambda/python:3.12 \
-  pip install xgboost scikit-learn shap numpy pyarrow \
+  install -r /requirements-lambda.txt \
     --target /build/python \
     --no-cache-dir \
     --quiet

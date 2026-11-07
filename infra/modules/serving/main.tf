@@ -26,6 +26,13 @@ resource "aws_apigatewayv2_stage" "default" {
   name        = "$default"
   auto_deploy = true
 
+  # The API has no authorizer yet (P1). Throttling caps how hard an anonymous
+  # caller can drive Lambda and DynamoDB spend in the meantime.
+  default_route_settings {
+    throttling_rate_limit  = var.throttle_rate_limit
+    throttling_burst_limit = var.throttle_burst_limit
+  }
+
   tags = var.common_tags
 }
 
@@ -53,17 +60,9 @@ resource "aws_apigatewayv2_route" "get_alerts" {
   target    = "integrations/${aws_apigatewayv2_integration.scorer.id}"
 }
 
-resource "aws_apigatewayv2_route" "get_metrics" {
-  api_id    = aws_apigatewayv2_api.api.id
-  route_key = "GET /metrics"
-  target    = "integrations/${aws_apigatewayv2_integration.scorer.id}"
-}
-
-resource "aws_apigatewayv2_route" "post_feedback" {
-  api_id    = aws_apigatewayv2_api.api.id
-  route_key = "POST /feedback"
-  target    = "integrations/${aws_apigatewayv2_integration.scorer.id}"
-}
+# GET /metrics and POST /feedback were removed: no handler implements them,
+# and before the scorer's routing fix they triggered a full feature-table
+# rescore. Re-add them alongside a dedicated API Lambda (P1).
 
 # ─── CloudWatch Alarms ────────────────────────────────────────────────────────
 

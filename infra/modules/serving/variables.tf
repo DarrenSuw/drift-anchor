@@ -29,6 +29,16 @@ variable "alert_email" {
   default     = ""
 }
 
+variable "throttle_rate_limit" {
+  description = "Steady-state requests per second on the default stage."
+  type        = number
+}
+
+variable "throttle_burst_limit" {
+  description = "Burst request limit on the default stage."
+  type        = number
+}
+
 variable "common_tags" {
   description = "Tags applied to all taggable resources."
   type        = map(string)

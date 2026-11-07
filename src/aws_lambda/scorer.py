@@ -13,7 +13,13 @@ import sys
 import time
 import uuid
 import numpy as np
-from xgboost import XGBClassifier
+import xgboost as xgb
+from decimal import Decimal
+
+def _decimal_default(obj):
+    if isinstance(obj, Decimal):
+        return float(obj)
+    raise TypeError
 
 # Add parent directory to path to import config
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
@@ -46,12 +52,14 @@ def load_model():
     
     logger.info("Loading model from S3", extra={"bucket": MODEL_BUCKET, "key": MODEL_KEY})
     try:
-        obj = s3.get_object(Bucket=MODEL_BUCKET, Key=MODEL_KEY)
-        model = pickle.load(obj["Body"])
+        model_path = "/tmp/model.ubj"
+        s3.download_file(MODEL_BUCKET, MODEL_KEY, model_path)
+        model = xgb.Booster()
+        model.load_model(model_path)
         logger.info("Model loaded successfully")
         return model
     except Exception as e:
-        logger.error("Failed to load model", extra={"error": str(e)})
+        logger.error(f"Failed to load model: {e}", exc_info=True)
         raise
 
 def read_features_from_dynamodb(flow_id):
@@ -75,15 +83,35 @@ def run_inference(feature_vector):
     # Extract feature values in the same order as BASELINE_FEATURES
     # Cast to float to handle DynamoDB Decimals
     X = np.array([[float(feature_vector.get(f, 0.0)) for f in BASELINE_FEATURES]])
+    dmatrix = xgb.DMatrix(X, feature_names=BASELINE_FEATURES)
     
-    # Predict class and probabilities
-    pred = m.predict(X)[0]  # class index
-    proba = m.predict_proba(X)[0]  # class probabilities
+    # Predict probabilities
+    proba = m.predict(dmatrix)[0]  # class probabilities array
+    class_names = get_class_names(m)
+    if len(proba) != len(class_names):
+        raise ValueError(
+            f"Model outputs {len(proba)} classes but {len(class_names)} class names are known"
+        )
+    pred = int(np.argmax(proba))
     confidence = float(proba[pred])
-    class_name = ATTACK_CATEGORIES[pred]
-    
-    return class_name, confidence, {ATTACK_CATEGORIES[i]: float(proba[i]) 
-                                     for i in range(len(ATTACK_CATEGORIES))}
+    class_name = class_names[pred]
+
+    return class_name, confidence, {class_names[i]: float(proba[i])
+                                     for i in range(len(class_names))}
+
+
+def get_class_names(booster):
+    """
+    Class names in model output-index order.
+
+    Prefers a 'class_names' JSON attribute stored on the model artifact (the
+    trained LabelEncoder order travels with the model). Falls back to
+    config.ATTACK_CATEGORIES, which is kept in LabelEncoder (sorted) order.
+    """
+    raw = booster.attr("class_names") if hasattr(booster, "attr") else None
+    if raw:
+        return json.loads(raw)
+    return list(ATTACK_CATEGORIES)
 
 def compute_feature_importance(feature_vector, predicted_class_idx, top_k=5):
     """
@@ -96,8 +124,7 @@ def compute_feature_importance(feature_vector, predicted_class_idx, top_k=5):
     training data, not specifically for this flow. Document this
     limitation in alert records.
     """
-    m = load_model()
-    booster = m.get_booster()
+    booster = load_model()
 
     # gain importance: how much each feature reduces loss when split on
     scores = booster.get_score(importance_type="gain")
@@ -158,6 +185,43 @@ Top Feature Importances (XGBoost gain, model-global):
     except Exception as e:
         logger.error("Failed to publish to SNS", extra={"error": str(e)})
 
+ALERTS_PAGE_LIMIT = 50
+
+
+def _api_route(event):
+    """(method, path) for API Gateway proxy events (payload 1.0 or 2.0), else None."""
+    request_context = event.get("requestContext") or {}
+    if "http" in request_context:  # payload format 2.0 (HTTP API)
+        return request_context["http"].get("method"), event.get("rawPath")
+    if "httpMethod" in event:  # payload format 1.0 (REST API)
+        return event.get("httpMethod"), event.get("path")
+    return None
+
+
+def _json_response(status, payload):
+    return {
+        "statusCode": status,
+        "headers": {"Content-Type": "application/json"},
+        "body": json.dumps(payload, default=_decimal_default),
+    }
+
+
+def _get_alerts():
+    """Return one bounded page of alerts. Not a recent-first query (P1)."""
+    try:
+        table = ddb.Table(ALERTS_TABLE)
+        response = table.scan(Limit=ALERTS_PAGE_LIMIT)
+        alerts = response.get("Items", [])
+        return _json_response(200, {
+            "alerts": alerts,
+            "count": len(alerts),
+            "truncated": "LastEvaluatedKey" in response,
+        })
+    except Exception as e:
+        logger.error("Failed to scan alerts table", extra={"error": str(e)})
+        return _json_response(500, {"error": "Failed to retrieve alerts"})
+
+
 def lambda_handler(event, context):
     logger.info("Received event", extra={"event": event})
     
@@ -165,28 +229,15 @@ def lambda_handler(event, context):
     alerted_count = 0
     alerts = []
     
-    # b) API Gateway GET /alerts (manual query)
-    if event.get("httpMethod") == "GET" and event.get("path") == "/alerts":
-        try:
-            table = ddb.Table(ALERTS_TABLE)
-            # Naive scan for recent alerts (no filter expression added for simplicity)
-            response = table.scan()
-            alerts = response.get("Items", [])
-            
-            return {
-                "statusCode": 200,
-                "body": json.dumps({
-                    "scored": 0,
-                    "alerted": len(alerts),
-                    "alerts": alerts
-                })
-            }
-        except Exception as e:
-            logger.error("Failed to scan alerts table", extra={"error": str(e)})
-            return {
-                "statusCode": 500,
-                "body": json.dumps({"error": "Failed to retrieve alerts"})
-            }
+    # b) API Gateway requests. Every API event is answered here and never
+    #    falls through to scoring: previously, payload-2.0 events missed the
+    #    /alerts check and triggered a full feature-table rescan.
+    route = _api_route(event)
+    if route is not None:
+        method, path = route
+        if method == "GET" and path == "/alerts":
+            return _get_alerts()
+        return _json_response(404, {"error": "not found"})
 
     flows_to_score = []
     
@@ -210,7 +261,7 @@ def lambda_handler(event, context):
                 if "flow_id" in item:
                     flows_to_score.append(item["flow_id"])
         except Exception as e:
-            logger.error("Failed to scan features table", extra={"error": str(e)})
+            logger.error(f"Failed to scan features table: {e}", exc_info=True)
 
     # Score features
     for flow_id in set(flows_to_score): # Avoid duplicates
@@ -228,7 +279,8 @@ def lambda_handler(event, context):
             if predicted_class != "Normal" and confidence >= ALERT_THRESHOLD:
                 m = load_model()
                 X = np.array([[float(features.get(f, 0.0)) for f in BASELINE_FEATURES]])
-                pred_idx = int(m.predict(X)[0])
+                dmatrix = xgb.DMatrix(X, feature_names=BASELINE_FEATURES)
+                pred_idx = int(np.argmax(m.predict(dmatrix)[0]))
 
                 alert_record = {
                     "alert_id": str(uuid.uuid4()),
@@ -260,5 +312,5 @@ def lambda_handler(event, context):
             "scored": scored_count,
             "alerted": alerted_count,
             "alerts": [] if "Records" in event else alerts # Only return alerts if API query or manual
-        })
+        }, default=_decimal_default)
     }

@@ -128,6 +128,13 @@ resource "aws_lambda_function" "feature_processor" {
     }
   }
 
+  # Real handler code is deployed by scripts/build_function.ps1, not by
+  # Terraform. Without this, an apply could push the stub back over it.
+  # Remove once Terraform packages the real code itself (P1).
+  lifecycle {
+    ignore_changes = [filename, source_code_hash]
+  }
+
   tags = var.common_tags
 }
 
