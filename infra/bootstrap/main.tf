@@ -327,16 +327,12 @@ data "aws_iam_policy_document" "api_invoke" {
   }
 }
 
-resource "aws_iam_policy" "api_invoke" {
-  name        = "${var.prefix}-api-invoke"
-  description = "Call the drift-anchor alerts API (SigV4)"
-  policy      = data.aws_iam_policy_document.api_invoke.json
-}
-
-resource "aws_iam_user_policy_attachment" "api_invoke" {
-  for_each   = toset(var.analyst_user_names)
-  user       = each.value
-  policy_arn = aws_iam_policy.api_invoke.arn
+# Inline, not managed: an IAM user can hold at most 10 managed policies.
+resource "aws_iam_user_policy" "api_invoke" {
+  for_each = toset(var.analyst_user_names)
+  name     = "${var.prefix}-api-invoke"
+  user     = each.value
+  policy   = data.aws_iam_policy_document.api_invoke.json
 }
 
 # ─── Admin deployer extras ───────────────────────────────────────────────────
