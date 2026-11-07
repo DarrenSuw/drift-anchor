@@ -1,0 +1,10 @@
+# Lambda layer contents. Keep this minimal: the unzipped layer + function
+# must stay under Lambda's 250 MB limit.
+# - boto3 is provided by the Lambda Python runtime; not bundled.
+# - xgboost-cpu is the CPU-only wheel (the plain `xgboost` wheel bundles GPU
+#   libraries). Same version as the one that exported the .ubj model —
+#   XGBoost loads older models in newer versions, not the reverse.
+# - shap is intentionally absent: per-flow attributions come from
+#   Booster.predict(..., pred_contribs=True).
+numpy==2.5.3
+xgboost-cpu==3.4.1

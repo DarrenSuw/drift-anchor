@@ -1,0 +1,193 @@
+"""Scorer Lambda: SQS batch -> predictions, idempotent alerts, partial failures."""
+import gzip
+import json
+from decimal import Decimal
+from unittest.mock import MagicMock
+
+import pytest
+from botocore.exceptions import ClientError
+
+from aws_lambda import scorer
+from contracts import build_flow_message
+from inference.bundle import InferenceBundle
+
+from tests.conftest import raw_features
+
+
+def _record(message_id, message):
+    return {"messageId": message_id, "body": json.dumps(message)}
+
+
+def _msg(uid, dur, **feature_overrides):
+    feats = raw_features(dur)
+    feats.update(feature_overrides)
+    row = {"uid": uid, "ts": 1791226826.5, "id.orig_h": "10.0.0.5", "id.orig_p": 4444,
+           "id.resp_h": "10.0.0.100", "id.resp_p": 22, "proto": "tcp"}
+    return build_flow_message(row, feats, sensor_id="lab")
+
+
+@pytest.fixture
+def aws(monkeypatch, tiny_bundle_dir):
+    table = MagicMock()
+    fake_ddb = MagicMock()
+    fake_ddb.Table.return_value = table
+    fake_sns, fake_s3 = MagicMock(), MagicMock()
+    monkeypatch.setattr(scorer, "ddb", fake_ddb)
+    monkeypatch.setattr(scorer, "sns", fake_sns)
+    monkeypatch.setattr(scorer, "s3", fake_s3)
+    monkeypatch.setattr(scorer, "SNS_TOPIC_ARN", "arn:aws:sns:x:1:t")
+    monkeypatch.setattr(scorer, "DATA_BUCKET", "data-bucket")
+    monkeypatch.setattr(scorer, "_bundle", InferenceBundle.load(tiny_bundle_dir))
+    return table, fake_sns, fake_s3
+
+
+def test_attack_flow_writes_one_alert_with_decimals_and_shap(aws):
+    table, sns, _ = aws
+    resp = scorer.lambda_handler({"Records": [_record("m1", _msg("C1", 0.35))]}, None)
+    assert resp == {"batchItemFailures": []}
+    table.put_item.assert_called_once()
+    kwargs = table.put_item.call_args.kwargs
+    item = kwargs["Item"]
+    assert kwargs["ConditionExpression"] == "attribute_not_exists(alert_id)"
+    assert item["predicted_class"] == "Exploits"
+    assert isinstance(item["confidence"], Decimal)
+    assert item["attack_score"] >= item["alert_threshold"] == Decimal("0.5")
+    assert all(isinstance(v, Decimal) for v in item["class_probabilities"].values())
+    assert item["alert_id"] == scorer.alert_id_for("lab:C1", "test-v1")
+    assert item["day"] == "2026-10-05" and item["ts_ms"] == 1791226826500
+    assert item["explanation_type"] == "treeshap_per_flow"
+    assert item["top_features"][0]["feature"] == "dur"
+    assert not any(isinstance(v, float) for v in _walk(item))
+    sns.publish.assert_called_once()
+
+
+def _walk(obj):
+    if isinstance(obj, dict):
+        for v in obj.values():
+            yield from _walk(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _walk(v)
+    else:
+        yield obj
+
+
+def test_normal_flow_is_scored_but_not_alerted(aws):
+    table, sns, s3 = aws
+    resp = scorer.lambda_handler({"Records": [_record("m1", _msg("C2", 0.65))]}, None)
+    assert resp == {"batchItemFailures": []}
+    table.put_item.assert_not_called()
+    sns.publish.assert_not_called()
+    body = gzip.decompress(s3.put_object.call_args.kwargs["Body"]).decode()
+    pred = json.loads(body)
+    assert pred["alert"] is False and pred["model_version"] == "test-v1"
+    assert pred["attack_score"] < 0.5
+
+
+def test_batch_is_predicted_once(aws, monkeypatch):
+    calls = []
+    real = scorer._bundle.predict_proba
+    monkeypatch.setattr(scorer._bundle, "predict_proba", lambda X: calls.append(len(X)) or real(X))
+    records = [_record(f"m{i}", _msg(f"C{i}", 0.65)) for i in range(7)]
+    scorer.lambda_handler({"Records": records}, None)
+    assert calls == [7]
+
+
+def test_duplicate_alert_is_not_renotified(aws):
+    table, sns, _ = aws
+    table.put_item.side_effect = ClientError(
+        {"Error": {"Code": "ConditionalCheckFailedException", "Message": "exists"}}, "PutItem")
+    resp = scorer.lambda_handler({"Records": [_record("m1", _msg("C1", 0.35))]}, None)
+    assert resp == {"batchItemFailures": []}
+    sns.publish.assert_not_called()
+
+
+def test_alert_write_error_fails_only_that_record(aws):
+    table, _, _ = aws
+    table.put_item.side_effect = ClientError(
+        {"Error": {"Code": "ProvisionedThroughputExceededException", "Message": "slow"}}, "PutItem")
+    records = [_record("attack", _msg("C1", 0.35)), _record("benign", _msg("C2", 0.65))]
+    resp = scorer.lambda_handler({"Records": records}, None)
+    assert resp == {"batchItemFailures": [{"itemIdentifier": "attack"}]}
+
+
+def test_sns_failure_does_not_fail_record(aws):
+    _, sns, _ = aws
+    sns.publish.side_effect = RuntimeError("sns down")
+    resp = scorer.lambda_handler({"Records": [_record("m1", _msg("C1", 0.35))]}, None)
+    assert resp == {"batchItemFailures": []}
+
+
+def test_prediction_log_failure_retries_the_batch(aws):
+    """The prediction log is the only record of benign flows: acknowledging a
+    batch whose S3 write failed would lose them permanently."""
+    _, _, s3 = aws
+    s3.put_object.side_effect = RuntimeError("s3 down")
+    records = [_record("attack", _msg("C1", 0.35)), _record("benign", _msg("C2", 0.65))]
+    resp = scorer.lambda_handler({"Records": records}, None)
+    assert {f["itemIdentifier"] for f in resp["batchItemFailures"]} == {"attack", "benign"}
+
+
+def test_prediction_log_failure_does_not_double_report_a_bad_record(aws):
+    _, _, s3 = aws
+    s3.put_object.side_effect = RuntimeError("s3 down")
+    records = [_record("ok", _msg("C1", 0.35)), {"messageId": "bad", "body": "not json"}]
+    failures = [f["itemIdentifier"] for f in
+                scorer.lambda_handler({"Records": records}, None)["batchItemFailures"]]
+    assert sorted(failures) == ["bad", "ok"]
+
+
+@pytest.mark.parametrize("body", ["not json", json.dumps({"schema": "x"}), json.dumps([1])])
+def test_malformed_messages_are_reported_for_dlq(aws, body):
+    resp = scorer.lambda_handler({"Records": [{"messageId": "bad", "body": body}]}, None)
+    assert resp == {"batchItemFailures": [{"itemIdentifier": "bad"}]}
+
+
+def test_missing_feature_is_reported_and_others_still_scored(aws):
+    table, _, _ = aws
+    bad = _msg("C9", 0.35)
+    del bad["features"]["sbytes"]
+    records = [_record("bad", bad), _record("good", _msg("C1", 0.35))]
+    resp = scorer.lambda_handler({"Records": records}, None)
+    assert resp == {"batchItemFailures": [{"itemIdentifier": "bad"}]}
+    assert table.put_item.call_count == 1
+
+
+def test_duplicate_flow_in_batch_scored_once(aws):
+    table, _, _ = aws
+    m = _msg("C1", 0.35)
+    scorer.lambda_handler({"Records": [_record("a", m), _record("b", m)]}, None)
+    assert table.put_item.call_count == 1
+
+
+def test_unknown_category_encodes_like_training(tiny_bundle_dir):
+    bundle = InferenceBundle.load(tiny_bundle_dir)
+    X = bundle.transform([raw_features(0.5, proto="sctp"), raw_features(0.5, proto="udp")])
+    proto_idx = bundle.feature_names.index("proto")
+    assert X[0, proto_idx] == -1.0 and X[1, proto_idx] == 1.0
+
+
+def test_bundle_refuses_older_xgboost_runtime(tiny_bundle_dir, tmp_path):
+    import shutil
+    spec = json.loads((tiny_bundle_dir / "bundle.json").read_text())
+    spec["metadata"]["xgboost_version"] = "99.0.0"
+    shutil.copy(tiny_bundle_dir / "model.ubj", tmp_path / "model.ubj")
+    (tmp_path / "bundle.json").write_text(json.dumps(spec))
+    with pytest.raises(RuntimeError, match="Rebuild the Lambda layer"):
+        InferenceBundle.load(tmp_path)
+
+
+def test_threshold_comes_from_bundle(aws, monkeypatch):
+    table, _, s3 = aws
+    monkeypatch.setattr(scorer._bundle, "threshold", 1.0)
+    scorer.lambda_handler({"Records": [_record("m1", _msg("C1", 0.35))]}, None)
+    table.put_item.assert_not_called()
+    pred = json.loads(gzip.decompress(s3.put_object.call_args.kwargs["Body"]).decode())
+    assert pred["alert"] is False and pred["attack_type"] == "Exploits"
+
+
+def test_metrics_report_alert_rate(aws, capsys):
+    records = [_record("a", _msg("C1", 0.35)), _record("b", _msg("C2", 0.65))]
+    scorer.lambda_handler({"Records": records}, None)
+    emf = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert emf["AlertRate"] == 0.5 and emf["FlowsScored"] == 2
