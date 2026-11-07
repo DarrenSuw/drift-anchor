@@ -73,6 +73,16 @@ _EXTRACTOR_REQUIRED = {
 
 # ─── 1. TSV parser ────────────────────────────────────────────────────────────
 
+def _split_header(body: str) -> tuple[str, str, str]:
+    """Split a '#tag<space-or-tab>value' header body into (tag, sep, value)."""
+    space, tab = body.find(" "), body.find("\t")
+    cuts = [i for i in (space, tab) if i >= 0]
+    if not cuts:
+        return body, "", ""
+    i = min(cuts)
+    return body[:i], body[i], body[i + 1:]
+
+
 def parse_conn_log(path: str | Path) -> Iterator[dict[str, Any]]:
     """
     Parse a Zeek conn.log TSV file and yield one dict per data row.
@@ -115,7 +125,10 @@ def parse_conn_log(path: str | Path) -> Iterator[dict[str, Any]]:
 
             # ── Header / metadata lines ────────────────────────────────────
             if line.startswith("#"):
-                tag, _, rest = line[1:].partition(" ")
+                # Real Zeek output writes "#separator \x09" with a space and
+                # every later header ("#fields\tts\tuid...") with the
+                # separator itself, so split the tag on either.
+                tag, _, rest = _split_header(line[1:])
                 if tag == "separator":
                     # Value is like '\x09' — decode escape sequences
                     try:
@@ -216,6 +229,34 @@ def _cast(
 
 
 # ─── 2. Pipeline function ─────────────────────────────────────────────────────
+
+def build_messages_from_conn_log(
+    path: str | Path,
+    sensor_id: str,
+    extractor: FlowFeatureExtractor | None = None,
+) -> Iterator[dict[str, Any]]:
+    """
+    Parse a conn.log and yield one FLOW_FEATURES_V1 message per connection.
+
+    Streams row by row (no full-file materialisation). Rows the extractor
+    rejects are logged and skipped. Pass a long-lived extractor to keep the
+    ct_* window state across files.
+    """
+    from src.contracts import build_flow_message
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        if extractor is None:
+            extractor = FlowFeatureExtractor()
+
+    for row in parse_conn_log(path):
+        try:
+            features = extractor.extract(row)
+        except Exception as exc:
+            log.warning("Extraction skipped (%s)", exc)
+            continue
+        yield build_flow_message(row, features, sensor_id=sensor_id)
+
 
 def extract_from_conn_log(
     path: str | Path,

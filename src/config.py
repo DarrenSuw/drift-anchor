@@ -22,6 +22,8 @@ FEATURES_CSV = DATA_DIR / "NUSW-NB15_features.csv"
 TRAIN_PROCESSED = PROCESSED_DIR / "train_processed.parquet"
 TEST_PROCESSED = PROCESSED_DIR / "test_processed.parquet"
 ENCODER_PATH = MODELS_DIR / "encoder_v1.pkl"
+CAT_ENCODER_PATH = MODELS_DIR / "cat_encoder_v1.pkl"
+STATE_ENCODER_PATH = MODELS_DIR / "state_encoder_v1.pkl"
 SCALER_PATH = MODELS_DIR / "scaler_v1.pkl"
 BASELINE_MODEL_PATH = MODELS_DIR / "xgboost_baseline_v1.pkl"
 METRICS_PATH = RESULTS_DIR / "metrics_baseline_v1.json"
@@ -30,19 +32,29 @@ METRICS_PATH = RESULTS_DIR / "metrics_baseline_v1.json"
 RANDOM_SEED = 42
 
 # ─── Label Definitions ───────────────────────────────────────────────────────
-# attack_cat values in the dataset (string labels)
+# attack_cat values in the dataset (string labels).
+#
+# ORDER IS A CONTRACT: list index == model output index. The model is trained
+# on sklearn LabelEncoder codes, and LabelEncoder sorts classes
+# alphabetically, so this list MUST stay sorted. The scorer decodes
+# predict() output with this list (unless the model artifact carries its own
+# class_names attribute). A previous unsorted order mapped the model's Normal
+# output (index 6) to "Generic".
 ATTACK_CATEGORIES = [
-    "Normal",
-    "Fuzzers",
     "Analysis",
     "Backdoor",
     "DoS",
     "Exploits",
+    "Fuzzers",
     "Generic",
+    "Normal",
     "Reconnaissance",
     "Shellcode",
     "Worms",
 ]
+assert ATTACK_CATEGORIES == sorted(ATTACK_CATEGORIES), (
+    "ATTACK_CATEGORIES must be in LabelEncoder (sorted) order"
+)
 NUM_CLASSES = len(ATTACK_CATEGORIES)  # 10 (Normal + 9 attack types)
 
 # ─── Feature Buckets (Reproducibility Tier System) ──────────────────────────
@@ -228,6 +240,26 @@ ABLATION_LADDER: dict[str, list[str]] = {
         if f not in {"sttl", "dttl", "ct_dst_sport_ltm", "service", "state", "ct_state_ttl"}
     ],
 }
+
+# ── L6_live — what the Zeek sensor can actually reproduce ─────────────────────
+# Verified against the raw CSVs: sload/dload = (bytes - mean)*8/dur,
+# sinpkt/dinpkt = dur*1000/(pkts-1), ct_* = matches among the last 100 flows
+# globally (current flow included; min 1, max < 100), state is a function of
+# proto, direction and TCP outcome. Everything else is zero-filled at the
+# sensor (TTL, window, jitter, RTT, loss, ISN, http/ftp joins, ct_state_ttl),
+# so a model that uses it scores different inputs live than it was trained on.
+LIVE_FEATURES = (
+    TIER_A_CONN_NATIVE
+    + ["sinpkt", "dinpkt"]
+    + TIER_A_CATEGORICAL
+    + ["state"]
+    + ["ct_srv_src", "ct_dst_ltm", "ct_src_dport_ltm", "ct_dst_sport_ltm",
+       "ct_dst_src_ltm", "ct_src_ltm", "ct_srv_dst"]
+)
+ABLATION_LADDER["L6_live"] = list(LIVE_FEATURES)
+
+# Only these levels may be deployed behind the Zeek sensor.
+SERVABLE_LEVELS = ("L3_conn_native", "L6_live")
 
 # Target column
 TARGET_COL = "attack_cat"

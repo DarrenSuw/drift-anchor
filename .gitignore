@@ -18,10 +18,10 @@ models/
 !models/.gitkeep
 
 # Terraform
-infra/.terraform/
-infra/*.tfstate
-infra/*.tfstate.*
-infra/*.tfplan
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
 infra/modules/ingestion/*.zip
 infra/modules/scoring/*.zip
 infra/crash.log
@@ -30,9 +30,27 @@ infra/override.tf.json
 infra/*_override.tf
 infra/*_override.tf.json
 
+# Local packaging output (scripts/build_*.ps1|sh)
+build_layer/
+deploy/
+layer_dependencies.zip
+/*.zip
+
+# Local scratch: captured Lambda outputs, debug dumps
+scratch/
+
 # OS / editor
 .DS_Store
 Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Local variable values (emails)
+*.tfvars
+
+# Terraform-built Lambda zip
+infra/.build/
+
+# Local build output
+/.build/

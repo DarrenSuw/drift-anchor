@@ -1,7 +1,7 @@
 """
 src/ingestion/sqs_publisher.py
 
-Publishes extracted feature vectors to either:
+Publishes FLOW_FEATURES_V1 messages (see src/contracts.py) to either:
   - Local JSONL file  (DRIFT_ANCHOR_ENV="local", default)
   - AWS SQS queue     (DRIFT_ANCHOR_ENV="aws")
 
@@ -33,7 +33,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.ingestion.feature_extractor import FlowFeatureExtractor  # noqa: E402
-from src.ingestion.zeek_parser import extract_from_conn_log        # noqa: E402
+from src.ingestion.zeek_parser import build_messages_from_conn_log  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -98,13 +98,16 @@ def _sanitize(value: Any) -> Any:
     """
     if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
         return None
+    if isinstance(value, dict):
+        return {k: _sanitize(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize(v) for v in value]
     return value
 
 
-def _to_json(feature_dict: dict) -> str:
-    """Serialise a feature dict to a JSON string, sanitising non-finite floats."""
-    sanitized = {k: _sanitize(v) for k, v in feature_dict.items()}
-    return json.dumps(sanitized, ensure_ascii=False)
+def _to_json(message: dict) -> str:
+    """Serialise a message to JSON, sanitising non-finite floats at any depth."""
+    return json.dumps(_sanitize(message), ensure_ascii=False, allow_nan=False)
 
 
 # ─── SQSPublisher ─────────────────────────────────────────────────────────────
@@ -300,12 +303,21 @@ def run_pipeline(
     if publisher is None:
         publisher = SQSPublisher()
 
-    feature_vectors = extract_from_conn_log(conn_log_path, extractor=extractor)
-    n_extracted = len(feature_vectors)
-    log.info("run_pipeline: extracted %d feature vectors from %s",
+    sensor_id = _env("DRIFT_ANCHOR_SENSOR_ID", "local")
+    result = PublishResult()
+    n_extracted = 0
+    chunk: list[dict] = []
+    # Stream in chunks so large logs are never fully held in memory.
+    for message in build_messages_from_conn_log(conn_log_path, sensor_id, extractor=extractor):
+        chunk.append(message)
+        n_extracted += 1
+        if len(chunk) >= 500:
+            result = result + publisher.publish(chunk)
+            chunk = []
+    if chunk:
+        result = result + publisher.publish(chunk)
+    log.info("run_pipeline: extracted %d flow messages from %s",
              n_extracted, conn_log_path.name)
-
-    result = publisher.publish(feature_vectors)
 
     log.info(
         "run_pipeline: published=%d  failed=%d  errors=%d",
