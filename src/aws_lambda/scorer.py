@@ -1,316 +1,289 @@
-# NOTE: SHAP TreeExplainer was evaluated but dropped — its dependencies
-# (scipy, numba) exceed AWS Lambda's 250MB layer size limit when combined
-# with xgboost and numpy. XGBoost gain importance is used instead.
-# Limitation: gain scores are model-global, not per-prediction. The
-# dashboard should display these as "most influential features for this
-# attack class" rather than "why this specific flow was flagged."
+"""
+Scorer Lambda — SQS (FLOW_FEATURES_V1 messages) -> predictions + alerts.
+
+Flow per invocation (one SQS batch):
+  1. Parse + validate every record against the contract.
+  2. Transform all valid records with the inference bundle (training-exact
+     encoding/scaling) and predict the whole batch in one DMatrix.
+  3. For non-Normal predictions at or above ALERT_THRESHOLD: compute per-flow
+     TreeSHAP contributions, write an idempotent alert (alert_id derived from
+     flow_id + model version, conditional put), then notify SNS.
+  4. Append every prediction (with raw features) to S3 as gzip JSONL for
+     drift analysis / retraining (Athena-queryable, partitioned by day).
+  5. Emit CloudWatch metrics via Embedded Metric Format (stdout JSON).
+  6. Return partial batch failures so only failed records are retried; after
+     maxReceiveCount they land in the DLQ.
+
+Packaging: the Lambda zip root is src/, so modules import as top-level
+`inference`, `contracts`. No dependency on src.config — the bundle carries
+feature order, class order and transforms.
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
 import json
 import logging
-import boto3
-import pickle
 import os
-import sys
 import time
 import uuid
-import numpy as np
-import xgboost as xgb
+from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
+from typing import Any
 
-def _decimal_default(obj):
-    if isinstance(obj, Decimal):
-        return float(obj)
-    raise TypeError
+import boto3
+import numpy as np
+from botocore.exceptions import ClientError
 
-# Add parent directory to path to import config
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from config import ATTACK_CATEGORIES, BASELINE_FEATURES
+from contracts import ContractError, validate_flow_message
+from inference.bundle import FeatureError, InferenceBundle
 
-# Initialize logger
 logger = logging.getLogger()
-LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
-logger.setLevel(LOG_LEVEL)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
-# CONFIGURATION (read from env vars)
-MODEL_BUCKET = os.environ.get("MODEL_BUCKET")
-MODEL_KEY = os.environ.get("MODEL_KEY", "models/xgboost_baseline_v1.pkl")
-FEATURES_TABLE = os.environ.get("FEATURES_TABLE", "drift-anchor-features")
+MODEL_BUCKET = os.environ.get("MODEL_BUCKET", "")
+MODEL_PREFIX = os.environ.get("MODEL_PREFIX", "models/xgb-l0-v1/")
 ALERTS_TABLE = os.environ.get("ALERTS_TABLE", "drift-anchor-alerts")
-SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN")
-ALERT_THRESHOLD = float(os.environ.get("ALERT_THRESHOLD", "0.7"))  # confidence
+DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
+SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN", "")
+ALERT_THRESHOLD = float(os.environ.get("ALERT_THRESHOLD", "0.70"))
+ALERT_TTL_DAYS = int(os.environ.get("ALERT_TTL_DAYS", "30"))
+BENIGN_CLASS = os.environ.get("BENIGN_CLASS", "Normal")
+TOP_K = 5
 
-# GLOBAL STATE (persists across warm invocations)
-model = None  # lazy-loaded on first invocation
-ddb = boto3.resource("dynamodb")
 s3 = boto3.client("s3")
 sns = boto3.client("sns")
+ddb = boto3.resource("dynamodb")
 
-def load_model():
-    """Load XGBoost model from S3, cache in global state."""
-    global model
-    if model is not None:
-        return model
-    
-    logger.info("Loading model from S3", extra={"bucket": MODEL_BUCKET, "key": MODEL_KEY})
+_bundle: InferenceBundle | None = None
+
+
+# ─── Model loading ───────────────────────────────────────────────────────────
+
+def get_bundle() -> InferenceBundle:
+    """Download and load the bundle once per container (cached while warm)."""
+    global _bundle
+    if _bundle is None:
+        local = Path("/tmp/bundle") / MODEL_PREFIX.strip("/").replace("/", "_")
+        local.mkdir(parents=True, exist_ok=True)
+        for name in ("bundle.json", "model.ubj"):
+            s3.download_file(MODEL_BUCKET, f"{MODEL_PREFIX.rstrip('/')}/{name}", str(local / name))
+        _bundle = InferenceBundle.load(local)
+        logger.info("Loaded bundle %s from s3://%s/%s", _bundle.version, MODEL_BUCKET, MODEL_PREFIX)
+    return _bundle
+
+
+# ─── Helpers ─────────────────────────────────────────────────────────────────
+
+def to_dynamo(value: Any) -> Any:
+    """DynamoDB rejects Python floats; convert recursively to Decimal."""
+    if isinstance(value, float):
+        if not np.isfinite(value):
+            return None
+        return Decimal(repr(round(value, 6)))
+    if isinstance(value, dict):
+        return {k: to_dynamo(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [to_dynamo(v) for v in value]
+    return value
+
+
+def alert_id_for(flow_id: str, model_version: str) -> str:
+    return hashlib.sha256(f"{flow_id}|{model_version}".encode()).hexdigest()[:32]
+
+
+def _utc_day(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+
+
+def emit_metrics(model_version: str, **counts: float) -> None:
+    """CloudWatch Embedded Metric Format: metrics from a log line, no API call."""
+    print(json.dumps({
+        "_aws": {
+            "Timestamp": int(time.time() * 1000),
+            "CloudWatchMetrics": [{
+                "Namespace": "DriftAnchor",
+                "Dimensions": [["ModelVersion"]],
+                "Metrics": [{"Name": k, "Unit": "None" if k.endswith("Rate") else "Count"}
+                            for k in counts],
+            }],
+        },
+        "ModelVersion": model_version,
+        **counts,
+    }))
+
+
+# ─── Alert persistence ───────────────────────────────────────────────────────
+
+def build_alert(message: dict, bundle: InferenceBundle, proba: np.ndarray,
+                class_idx: int, contrib_row: np.ndarray) -> dict:
+    now = time.time()
+    return {
+        "alert_id": alert_id_for(message["flow_id"], bundle.version),
+        "flow_id": message["flow_id"],
+        "sensor_id": message["sensor_id"],
+        "day": _utc_day(message["ts"]),
+        "ts_ms": int(message["ts"] * 1000),
+        "src_ip": message.get("src_ip"),
+        "src_port": message.get("src_port"),
+        "dst_ip": message.get("dst_ip"),
+        "dst_port": message.get("dst_port"),
+        "proto": message.get("proto"),
+        "predicted_class": bundle.class_names[class_idx],
+        "confidence": float(proba[class_idx]),
+        "class_probabilities": {c: float(p) for c, p in zip(bundle.class_names, proba)},
+        "top_features": bundle.top_contributions(contrib_row, class_idx, k=TOP_K),
+        "explanation_type": "treeshap_per_flow",
+        "model_version": bundle.version,
+        "alert_threshold": ALERT_THRESHOLD,
+        "status": "open",
+        "created_at_ms": int(now * 1000),
+        "expires_at": int(now) + ALERT_TTL_DAYS * 86400,
+    }
+
+
+def put_alert(alert: dict) -> bool:
+    """Conditional put. Returns False if this alert already exists (retry)."""
     try:
-        model_path = "/tmp/model.ubj"
-        s3.download_file(MODEL_BUCKET, MODEL_KEY, model_path)
-        model = xgb.Booster()
-        model.load_model(model_path)
-        logger.info("Model loaded successfully")
-        return model
-    except Exception as e:
-        logger.error(f"Failed to load model: {e}", exc_info=True)
-        raise
-
-def read_features_from_dynamodb(flow_id):
-    """Read a single feature vector from the features table."""
-    table = ddb.Table(FEATURES_TABLE)
-    try:
-        response = table.get_item(Key={"flow_id": flow_id})
-        return response.get("Item")
-    except Exception as e:
-        logger.error("Failed to read from features table", 
-                     extra={"flow_id": flow_id, "error": str(e)})
-        return None
-
-def run_inference(feature_vector):
-    """
-    Run inference on a feature vector.
-    Return: (predicted_class_name, confidence, class_probabilities)
-    """
-    m = load_model()
-    
-    # Extract feature values in the same order as BASELINE_FEATURES
-    # Cast to float to handle DynamoDB Decimals
-    X = np.array([[float(feature_vector.get(f, 0.0)) for f in BASELINE_FEATURES]])
-    dmatrix = xgb.DMatrix(X, feature_names=BASELINE_FEATURES)
-    
-    # Predict probabilities
-    proba = m.predict(dmatrix)[0]  # class probabilities array
-    class_names = get_class_names(m)
-    if len(proba) != len(class_names):
-        raise ValueError(
-            f"Model outputs {len(proba)} classes but {len(class_names)} class names are known"
+        ddb.Table(ALERTS_TABLE).put_item(
+            Item=to_dynamo(alert),
+            ConditionExpression="attribute_not_exists(alert_id)",
         )
-    pred = int(np.argmax(proba))
-    confidence = float(proba[pred])
-    class_name = class_names[pred]
-
-    return class_name, confidence, {class_names[i]: float(proba[i])
-                                     for i in range(len(class_names))}
-
-
-def get_class_names(booster):
-    """
-    Class names in model output-index order.
-
-    Prefers a 'class_names' JSON attribute stored on the model artifact (the
-    trained LabelEncoder order travels with the model). Falls back to
-    config.ATTACK_CATEGORIES, which is kept in LabelEncoder (sorted) order.
-    """
-    raw = booster.attr("class_names") if hasattr(booster, "attr") else None
-    if raw:
-        return json.loads(raw)
-    return list(ATTACK_CATEGORIES)
-
-def compute_feature_importance(feature_vector, predicted_class_idx, top_k=5):
-    """
-    Compute per-feature importance using XGBoost's built-in gain scores.
-    Returns top_k features by gain, filtered to features present in
-    this flow's feature vector with non-zero values.
-
-    Note: gain importance is model-global, not per-prediction like SHAP.
-    It reflects which features the model relies on most across all
-    training data, not specifically for this flow. Document this
-    limitation in alert records.
-    """
-    booster = load_model()
-
-    # gain importance: how much each feature reduces loss when split on
-    scores = booster.get_score(importance_type="gain")
-
-    # scores keys use "f0", "f1" etc OR feature names depending on
-    # how the model was trained — check and handle both cases
-    feature_names = booster.feature_names
-    if feature_names and scores and not list(scores.keys())[0].startswith("f"):
-        # model has real feature names
-        importance_pairs = [
-            (fname, scores.get(fname, 0.0))
-            for fname in BASELINE_FEATURES
-        ]
-    else:
-        # fallback: fN index keys
-        importance_pairs = [
-            (BASELINE_FEATURES[i], scores.get(f"f{i}", 0.0))
-            for i in range(len(BASELINE_FEATURES))
-        ]
-
-    # Sort by gain descending, return top_k
-    importance_pairs.sort(key=lambda x: x[1], reverse=True)
-    return importance_pairs[:top_k]
-
-def write_alert_to_dynamodb(alert_record):
-    """Write an alert record to the alerts table."""
-    table = ddb.Table(ALERTS_TABLE)
-    try:
-        table.put_item(Item=alert_record)
-        logger.info("Alert written to DynamoDB", 
-                    extra={"alert_id": alert_record["alert_id"]})
-    except Exception as e:
-        logger.error("Failed to write alert", 
-                     extra={"alert_id": alert_record.get("alert_id"), 
-                            "error": str(e)})
+        return True
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
         raise
 
-def publish_alert_to_sns(alert_record):
-    """Publish high-severity alert to SNS."""
+
+def notify(alert: dict) -> bool:
     if not SNS_TOPIC_ARN:
-        logger.warning("SNS_TOPIC_ARN not set, skipping publication")
+        return False
+    top = ", ".join(f"{f['feature']} ({f['shap']:+.2f})" for f in alert["top_features"])
+    sns.publish(
+        TopicArn=SNS_TOPIC_ARN,
+        Subject=f"Drift-Anchor: {alert['predicted_class']} ({alert['confidence']:.0%})"[:100],
+        Message=(
+            f"Predicted: {alert['predicted_class']}  confidence {alert['confidence']:.2%}\n"
+            f"Flow: {alert['src_ip']}:{alert['src_port']} -> {alert['dst_ip']}:{alert['dst_port']}"
+            f" {alert['proto']}  ({alert['flow_id']})\n"
+            f"Model: {alert['model_version']}\n"
+            f"Top contributing features (per-flow TreeSHAP): {top}\n"
+            f"Alert id: {alert['alert_id']}\n"
+        ),
+    )
+    return True
+
+
+def write_predictions(rows: list[dict], request_id: str) -> None:
+    if not DATA_BUCKET or not rows:
         return
-    
-    try:
-        message = f"""
-DRIFT-ANCHOR ALERT
-Flow ID: {alert_record['flow_id']}
-Predicted Attack: {alert_record['predicted_class']}
-Confidence: {alert_record['confidence']:.2%}
-
-Top Feature Importances (XGBoost gain, model-global):
-{json.dumps(alert_record.get('top_feature_importances', []), indent=2)}
-"""
-        sns.publish(TopicArn=SNS_TOPIC_ARN, Subject="Drift-Anchor Alert",
-                    Message=message)
-        logger.info("Alert published to SNS", 
-                    extra={"alert_id": alert_record["alert_id"]})
-    except Exception as e:
-        logger.error("Failed to publish to SNS", extra={"error": str(e)})
-
-ALERTS_PAGE_LIMIT = 50
+    day = _utc_day(time.time())
+    body = gzip.compress("\n".join(json.dumps(r) for r in rows).encode())
+    s3.put_object(
+        Bucket=DATA_BUCKET,
+        Key=f"predictions/dt={day}/{request_id}.jsonl.gz",
+        Body=body,
+        ContentType="application/x-ndjson",
+        ContentEncoding="gzip",
+    )
 
 
-def _api_route(event):
-    """(method, path) for API Gateway proxy events (payload 1.0 or 2.0), else None."""
-    request_context = event.get("requestContext") or {}
-    if "http" in request_context:  # payload format 2.0 (HTTP API)
-        return request_context["http"].get("method"), event.get("rawPath")
-    if "httpMethod" in event:  # payload format 1.0 (REST API)
-        return event.get("httpMethod"), event.get("path")
-    return None
+# ─── Handler ─────────────────────────────────────────────────────────────────
 
+def lambda_handler(event: dict, context: Any) -> dict:
+    records = event.get("Records") or []
+    failures: list[str] = []
+    valid: list[tuple[str, dict]] = []
+    invalid = 0
+    seen: set[str] = set()
 
-def _json_response(status, payload):
-    return {
-        "statusCode": status,
-        "headers": {"Content-Type": "application/json"},
-        "body": json.dumps(payload, default=_decimal_default),
-    }
+    for record in records:
+        message_id = record.get("messageId", "")
+        try:
+            message = validate_flow_message(json.loads(record.get("body") or ""))
+        except (json.JSONDecodeError, ContractError) as e:
+            # Retrying cannot fix a malformed message: let it reach the DLQ.
+            logger.warning("Invalid message %s: %s", message_id, e)
+            failures.append(message_id)
+            invalid += 1
+            continue
+        if message["flow_id"] in seen:  # duplicate delivery within one batch
+            continue
+        seen.add(message["flow_id"])
+        valid.append((message_id, message))
 
+    bundle = get_bundle()
 
-def _get_alerts():
-    """Return one bounded page of alerts. Not a recent-first query (P1)."""
-    try:
-        table = ddb.Table(ALERTS_TABLE)
-        response = table.scan(Limit=ALERTS_PAGE_LIMIT)
-        alerts = response.get("Items", [])
-        return _json_response(200, {
-            "alerts": alerts,
-            "count": len(alerts),
-            "truncated": "LastEvaluatedKey" in response,
-        })
-    except Exception as e:
-        logger.error("Failed to scan alerts table", extra={"error": str(e)})
-        return _json_response(500, {"error": "Failed to retrieve alerts"})
+    rows: list[np.ndarray] = []
+    scored: list[tuple[str, dict]] = []
+    for message_id, message in valid:
+        try:
+            rows.append(bundle.transform([message["features"]])[0])
+            scored.append((message_id, message))
+        except FeatureError as e:
+            logger.warning("Unusable features in %s (%s): %s", message_id, message["flow_id"], e)
+            failures.append(message_id)
+            invalid += 1
 
+    alerts_written = duplicates = notify_failures = 0
+    predictions: list[dict] = []
+    benign_idx = bundle.class_names.index(BENIGN_CLASS)
 
-def lambda_handler(event, context):
-    logger.info("Received event", extra={"event": event})
-    
-    scored_count = 0
-    alerted_count = 0
-    alerts = []
-    
-    # b) API Gateway requests. Every API event is answered here and never
-    #    falls through to scoring: previously, payload-2.0 events missed the
-    #    /alerts check and triggered a full feature-table rescan.
-    route = _api_route(event)
-    if route is not None:
-        method, path = route
-        if method == "GET" and path == "/alerts":
-            return _get_alerts()
-        return _json_response(404, {"error": "not found"})
+    if scored:
+        X = np.vstack(rows)
+        proba = bundle.predict_proba(X)
+        pred = proba.argmax(axis=1)
+        alert_rows = [i for i in range(len(scored))
+                      if pred[i] != benign_idx and proba[i, pred[i]] >= ALERT_THRESHOLD]
+        contribs = bundle.contributions(X[alert_rows]) if alert_rows else None
+        contrib_for = {row: contribs[j] for j, row in enumerate(alert_rows)}
 
-    flows_to_score = []
-    
-    # a) SQS trigger
-    if "Records" in event:
-        for record in event["Records"]:
+        for i, (message_id, message) in enumerate(scored):
+            predictions.append({
+                "flow_id": message["flow_id"],
+                "sensor_id": message["sensor_id"],
+                "ts": message["ts"],
+                "model_version": bundle.version,
+                "predicted_class": bundle.class_names[pred[i]],
+                "confidence": float(proba[i, pred[i]]),
+                "probabilities": [round(float(p), 6) for p in proba[i]],
+                "features": message["features"],
+            })
+            if i not in contrib_for:
+                continue
+            alert = build_alert(message, bundle, proba[i], int(pred[i]), contrib_for[i])
             try:
-                body = json.loads(record.get("body", "{}"))
-                flow_id = body.get("flow_id")
-                if flow_id:
-                    flows_to_score.append(flow_id)
-            except Exception as e:
-                logger.error("Failed to parse SQS record", extra={"error": str(e)})
-    
-    # c) Manual trigger
-    else:
-        try:
-            table = ddb.Table(FEATURES_TABLE)
-            response = table.scan()
-            for item in response.get("Items", []):
-                if "flow_id" in item:
-                    flows_to_score.append(item["flow_id"])
-        except Exception as e:
-            logger.error(f"Failed to scan features table: {e}", exc_info=True)
+                if not put_alert(alert):
+                    duplicates += 1
+                    continue
+            except Exception:
+                logger.exception("Alert write failed for %s", message["flow_id"])
+                failures.append(message_id)  # retry this record
+                continue
+            alerts_written += 1
+            try:
+                notify(alert)
+            except Exception:
+                # Alert is persisted; notification is best effort.
+                logger.exception("SNS publish failed for alert %s", alert["alert_id"])
+                notify_failures += 1
 
-    # Score features
-    for flow_id in set(flows_to_score): # Avoid duplicates
-        features = read_features_from_dynamodb(flow_id)
-        if not features:
-            continue
-            
-        try:
-            predicted_class, confidence, proba_dict = run_inference(features)
-            scored_count += 1
-            
-            logger.info("Scored flow_id=%s, predicted=%s, confidence=%s",
-                        flow_id, predicted_class, confidence)
-            
-            if predicted_class != "Normal" and confidence >= ALERT_THRESHOLD:
-                m = load_model()
-                X = np.array([[float(features.get(f, 0.0)) for f in BASELINE_FEATURES]])
-                dmatrix = xgb.DMatrix(X, feature_names=BASELINE_FEATURES)
-                pred_idx = int(np.argmax(m.predict(dmatrix)[0]))
+    try:
+        write_predictions(predictions, getattr(context, "aws_request_id", None) or uuid.uuid4().hex)
+    except Exception:
+        logger.exception("Prediction log write failed (%d rows)", len(predictions))
 
-                alert_record = {
-                    "alert_id": str(uuid.uuid4()),
-                    "flow_id": flow_id,
-                    "timestamp": int(time.time() * 1000),
-                    "predicted_class": predicted_class,
-                    "confidence": confidence,
-                    "class_probabilities": proba_dict,
-                    "top_feature_importances": compute_feature_importance(features, pred_idx),
-                    "importance_type": "xgboost_gain_global",  # documents the limitation
-                    "expires_at": int(time.time()) + 604800  # 7 days TTL
-                }
-                
-                write_alert_to_dynamodb(alert_record)
-                publish_alert_to_sns(alert_record)
-                alerted_count += 1
-                alerts.append(alert_record)
-            elif predicted_class != "Normal":
-                logger.warning("Low confidence prediction", extra={"confidence": confidence})
-                
-        except Exception as e:
-            logger.error("Inference or feature importance computation failed", 
-                         extra={"flow_id": flow_id, "error": str(e)})
-            continue
-
-    return {
-        "statusCode": 200,
-        "body": json.dumps({
-            "scored": scored_count,
-            "alerted": alerted_count,
-            "alerts": [] if "Records" in event else alerts # Only return alerts if API query or manual
-        }, default=_decimal_default)
-    }
+    n = len(predictions)
+    attack = sum(1 for p in predictions if p["predicted_class"] != BENIGN_CLASS)
+    emit_metrics(
+        bundle.version,
+        FlowsScored=n,
+        AlertsWritten=alerts_written,
+        DuplicateAlerts=duplicates,
+        InvalidMessages=invalid,
+        NotificationFailures=notify_failures,
+        PredictedAttackRate=(attack / n) if n else 0.0,
+    )
+    return {"batchItemFailures": [{"itemIdentifier": mid} for mid in failures]}

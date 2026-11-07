@@ -45,3 +45,9 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Local variable values (account id, emails)
+infra/*.tfvars
+
+# Terraform-built Lambda zip
+infra/.build/

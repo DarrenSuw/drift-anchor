@@ -1,21 +1,16 @@
 output "model_bucket_name" {
-  description = "S3 bucket name for the model store."
+  description = "S3 bucket holding model bundles."
   value       = aws_s3_bucket.model_store.bucket
 }
 
-output "model_bucket_arn" {
-  description = "ARN of the model store S3 bucket."
-  value       = aws_s3_bucket.model_store.arn
+output "model_prefix" {
+  description = "S3 prefix of the released bundle."
+  value       = local.model_prefix
 }
 
-output "features_table_name" {
-  description = "DynamoDB features table name."
-  value       = aws_dynamodb_table.features.name
-}
-
-output "features_table_arn" {
-  description = "DynamoDB features table ARN."
-  value       = aws_dynamodb_table.features.arn
+output "data_bucket_name" {
+  description = "S3 bucket holding the prediction log (predictions/dt=YYYY-MM-DD/)."
+  value       = aws_s3_bucket.data.bucket
 }
 
 output "alerts_table_name" {
@@ -28,12 +23,7 @@ output "alerts_table_arn" {
   value       = aws_dynamodb_table.alerts.arn
 }
 
-output "scorer_arn" {
-  description = "ARN of the scorer Lambda function."
-  value       = aws_lambda_function.scorer.arn
-}
-
 output "scorer_function_name" {
-  description = "Name of the scorer Lambda function. Used by serving module for Lambda permission and CloudWatch alarm."
+  description = "Name of the scorer Lambda function."
   value       = aws_lambda_function.scorer.function_name
 }

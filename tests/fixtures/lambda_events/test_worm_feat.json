@@ -1,1 +1,0 @@
-{"Records":[{"messageId":"worm-feat-1","body":"{\"service\":\"-\",\"resp_bytes\":0,\"id.resp_h\":\"10.0.0.100\",\"uid\":\"CwormTest\",\"resp_pkts\":0,\"id.resp_p\":445,\"id.orig_h\":\"10.0.0.99\",\"id.orig_p\":4444,\"orig_bytes\":12000,\"duration\":0.001,\"proto\":\"tcp\",\"ts\":1791235964.435,\"orig_pkts\":250,\"conn_state\":\"S0\"}"}]}

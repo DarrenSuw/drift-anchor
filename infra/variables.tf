@@ -59,3 +59,39 @@ variable "api_throttle_burst_limit" {
   type        = number
   default     = 10
 }
+
+variable "model_version" {
+  description = "Inference bundle to release (models/bundles/<version>/ from src/export_bundle.py)."
+  type        = string
+  default     = "xgb-l0-v1"
+}
+
+variable "alert_threshold" {
+  description = "Minimum predicted-class probability for a non-Normal prediction to raise an alert. Uncalibrated (P2)."
+  type        = number
+  default     = 0.7
+}
+
+variable "scorer_max_concurrency" {
+  description = "Maximum concurrent scorer invocations driven by SQS (minimum 2)."
+  type        = number
+  default     = 2
+}
+
+variable "prediction_retention_days" {
+  description = "Days to keep the S3 prediction log."
+  type        = number
+  default     = 90
+}
+
+variable "log_retention_days" {
+  description = "CloudWatch Logs retention for the Lambdas."
+  type        = number
+  default     = 14
+}
+
+variable "attack_rate_alarm_threshold" {
+  description = "PredictedAttackRate (0-1) above which the drift-proxy alarm fires."
+  type        = number
+  default     = 0.5
+}
