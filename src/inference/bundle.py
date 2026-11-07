@@ -27,6 +27,14 @@ class FeatureError(ValueError):
     """A feature record cannot be transformed (missing or non-numeric value)."""
 
 
+def _version_tuple(version: str) -> tuple[int, ...]:
+    parts = []
+    for piece in version.split(".")[:3]:
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits or 0))
+    return tuple(parts)
+
+
 @dataclass
 class InferenceBundle:
     version: str
@@ -67,6 +75,15 @@ class InferenceBundle:
         return bundle
 
     def _validate(self) -> None:
+        exported = self.metadata.get("xgboost_version")
+        if exported and _version_tuple(xgb.__version__) < _version_tuple(exported):
+            # Older XGBoost can load newer models but misread fields — e.g.
+            # 3.0.x drops the per-class base_score vector, shifting every
+            # probability. Refuse instead of scoring silently wrong.
+            raise RuntimeError(
+                f"Bundle exported with xgboost {exported}; runtime has "
+                f"{xgb.__version__}. Rebuild the Lambda layer from requirements-lambda.txt."
+            )
         if self.booster.num_features() != len(self.feature_names):
             raise ValueError(
                 f"Booster expects {self.booster.num_features()} features, "
