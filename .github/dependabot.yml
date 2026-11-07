@@ -1,0 +1,18 @@
+# Actions are pinned to commit SHAs in ci.yml; Dependabot keeps the pins (and
+# their version comments) current, so pinning does not mean going stale.
+#
+# Python and Terraform dependencies are deliberately not here: xgboost and
+# numpy must match the Lambda layer and the exported bundle (the loader
+# refuses an older runtime), so they move together, by hand, with a rebuilt
+# layer and a re-run of the parity tests.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
