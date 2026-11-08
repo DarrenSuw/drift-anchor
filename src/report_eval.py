@@ -113,10 +113,11 @@ def render(report: dict) -> str:
         "## Caveats",
         "",
         "- UNSW-NB15 is one lab capture (2015). Nothing here measures performance on other networks. "
-        "A real-Zeek lab check (`scripts/zeek_lab.py`, `results/zeek_lab.json`) found the served model "
-        "misses an nmap SYN scan entirely (UNSW-NB15 has almost no half-open flows, and those it has "
-        "are labelled Normal), and that PSI against this training reference flags any new network, "
-        "benign or not, so drift has to be measured against the site's own baseline.",
+        "A real-Zeek lab benchmark (`scripts/zeek_lab.py`, `results/zeek_lab.json`) ran an nmap SYN "
+        "scan, nikto, an HTTP flood and SSH brute force through the served release: 0 alerts across "
+        "4,599 attack flows. These test-split numbers do not transfer to that network; PSI against "
+        "this training reference also flags any new network, benign or not, so drift is measured "
+        "against the site's own baseline.",
         "- Rare classes are tiny (Worms, Backdoor, Analysis: tens of test rows); their F1 is noisy "
         "and Worms is a confirmed simulation fingerprint (see `config.py`, L4/L5).",
         "- Validation drives early stopping *and* selection/threshold/calibration; test is untouched.",
