@@ -36,3 +36,16 @@ def test_tied_feature_swap_still_passes():
 ])
 def test_wrong_explanations_fail(cloud, why):
     assert why in e2e.explanation_problem(cloud, LOCAL, NAMES)
+
+
+def test_feature_comparison_allows_storage_rounding_only():
+    sent = {"dur": 0.123456789, "proto": "tcp", "spkts": 4, "rate": float("nan")}
+    assert e2e.same_features({"dur": 0.123457, "proto": "tcp", "spkts": 4, "rate": None}, sent)
+    assert not e2e.same_features({"dur": 0.1235, "proto": "tcp", "spkts": 4, "rate": None}, sent)
+    assert not e2e.same_features({"dur": 0.123457, "proto": "udp", "spkts": 4, "rate": None}, sent)
+    assert not e2e.same_features({"dur": 0.123457, "proto": "tcp", "spkts": 4}, sent)
+    assert not e2e.same_features(None, sent)
+    # Rounding moves a value by < 1e-6 whatever its size; a large value that
+    # changed by 1 is a different flow, not a rounding artefact.
+    assert not e2e.same_features({"sbytes": 1000001}, {"sbytes": 1000000})
+    assert e2e.same_features({"sbytes": 1000000.0000004}, {"sbytes": 1000000})

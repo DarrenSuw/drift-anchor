@@ -8,6 +8,16 @@ Routes:
 
 Never scores or scans: reads go through the by-day GSI (Query), so cost is
 proportional to the page requested.
+
+Every accepted verdict is also written to S3 as a label record,
+labels/<model_version>/<alert_id>/<feedback_at_ms>.json: the alert (raw
+features included) plus the verdict. Verdicts on one alert are strictly
+ordered: DynamoDB accepts one only if it is newer than the stored one, and
+each accepted verdict gets its own key, so concurrent requests can never
+leave an older verdict as the last label (the export keeps the newest). Alerts expire from DynamoDB after 30 days and the
+prediction log after 90; labels never expire, because analyst verdicts are
+the only ground truth a retrain can get from production
+(scripts/export_feedback.py turns them into a training table).
 """
 from __future__ import annotations
 
@@ -30,6 +40,8 @@ logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 ALERTS_TABLE = os.environ.get("ALERTS_TABLE", "drift-anchor-alerts")
+DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
+LABEL_PREFIX = "labels"
 DAY_INDEX = "by-day"
 MAX_LIMIT = 100
 VERDICTS = {"true_positive", "false_positive"}
@@ -37,6 +49,7 @@ _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 ddb = boto3.resource("dynamodb")
+s3 = boto3.client("s3")
 
 
 class BadRequest(ValueError):
@@ -136,7 +149,14 @@ def post_feedback(body: str | None, caller: str) -> dict:
                 "SET #status = :triaged, feedback_verdict = :v, feedback_note = :n, "
                 "feedback_by = :by, feedback_at_ms = :at"
             ),
-            ConditionExpression="attribute_exists(alert_id)",
+            # Newer than the stored verdict, or none yet. Without this, two
+            # overlapping requests could land in DynamoDB in one order and
+            # their label records in the other.
+            ConditionExpression=(
+                "attribute_exists(alert_id) AND "
+                "(attribute_not_exists(feedback_at_ms) OR feedback_at_ms < :at)"
+            ),
+            ReturnValuesOnConditionCheckFailure="ALL_OLD",
             ExpressionAttributeNames={"#status": "status"},
             ExpressionAttributeValues={
                 ":triaged": "triaged", ":v": verdict, ":n": note,
@@ -146,9 +166,33 @@ def post_feedback(body: str | None, caller: str) -> dict:
         )
     except ClientError as e:
         if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-            return respond(404, {"error": "alert not found"})
+            if not e.response.get("Item"):
+                return respond(404, {"error": "alert not found"})
+            # A verdict stamped later than this one is already stored.
+            return respond(409, {"error": "a newer verdict was recorded for this alert"})
         raise
-    return respond(200, resp["Attributes"])
+    alert = resp["Attributes"]
+    # After the update, so the record is the alert exactly as triaged. If the
+    # write fails the caller gets a 500 and retries: the retry is a newer
+    # verdict with its own key, and the export keeps the newest per alert.
+    write_label(alert)
+    return respond(200, alert)
+
+
+def label_key(alert: dict) -> str:
+    return (f"{LABEL_PREFIX}/{alert['model_version']}/{alert['alert_id']}/"
+            f"{int(alert['feedback_at_ms'])}.json")
+
+
+def write_label(alert: dict) -> None:
+    if not DATA_BUCKET:
+        return
+    s3.put_object(
+        Bucket=DATA_BUCKET,
+        Key=label_key(alert),
+        Body=json.dumps(alert, default=_json_default, sort_keys=True).encode(),
+        ContentType="application/json",
+    )
 
 
 def lambda_handler(event: dict, context: Any) -> dict:
