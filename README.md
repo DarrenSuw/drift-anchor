@@ -343,7 +343,7 @@ real code changes only.
 | Lambda | 1M requests, 400k GB-s / month | scorer, API, daily drift job |
 | SQS | 1M requests / month | idle long-polling ≈ 650k / month; `pipeline_enabled = false` stops it |
 | DynamoDB on-demand | 25 GB storage; pay per request | $0 idle; alerts expire after 30 days (TTL) |
-| CloudWatch | 10 custom metrics, 10 alarms, 3 dashboards, 5 GB logs | 8 metrics, 5 alarms, 1 dashboard (~17 metrics of 50), 14-day log retention |
+| CloudWatch | 10 custom metrics, 10 alarms, 3 dashboards, 5 GB logs | 9 metrics per served model version (metered only while published), 5 alarms, 1 dashboard (~18 metrics of 50), 14-day log retention |
 | SNS | 1M publishes, 1,000 emails | alerts + ops alarms |
 | EventBridge Scheduler | 14M invocations / month | 30 |
 | S3 | — (12-month tier only) | ~70 MB model + small logs ≈ $0.002/month; old model versions expire after 30 days, predictions after 90 |
