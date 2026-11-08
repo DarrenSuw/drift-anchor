@@ -63,7 +63,7 @@ _spec.loader.exec_module(cic)
 
 OUT = ROOT / "results" / "cic_site_adaptation.json"
 VERSION = "xgb-live-v2.1"
-HOSTS = ["172.31.64.100", "172.31.64.101", "172.31.64.103", "172.31.64.104"]
+HOSTS = cic.ORDINARY_HOSTS
 TRAIN_DAYS = ("Wednesday-14-02-2018", "Thursday-15-02-2018")
 TEST_DAYS = ("Friday-16-02-2018", "Thursday-22-02-2018", "Friday-23-02-2018")
 NOT_ATTACKS = {"FTP-BruteForce", "DoS attacks-SlowHTTPTest"}  # refused connections only
@@ -101,7 +101,7 @@ def labelled_day(day: str, bundle) -> dict[str, np.ndarray]:
     for h in HOSTS:
         log = d / f"host-capEC2AMAZ-O4EL3NG-{h}" / "conn.log"
         if not log.exists():
-            raise SystemExit(f"missing {log}: fetch the ordinary hosts for {day} first")
+            raise SystemExit(f"missing {log}: run `python scripts/cic_ids2018.py fetch --all-hosts` first")
         for f in cic.load_flows([log], f"cic-{day}-{h}"):
             rows.append(f["features"]); labels.append(BENIGN); groups.append(f"host {h}"); ts.append(f["ts"])
     out = {"X": bundle.transform(rows), "label": np.array(labels), "group": np.array(groups),
@@ -117,6 +117,18 @@ def time_split(ts: np.ndarray, groups: np.ndarray, frac: float = VAL_FRACTION) -
         m = groups == g
         cut = np.quantile(ts[m], 1 - frac)
         val[m] = ts[m] >= cut
+    return val
+
+
+def validation_split(ts: np.ndarray, groups: np.ndarray, y: np.ndarray, rng: np.random.Generator,
+                     frac: float = VAL_FRACTION) -> np.ndarray:
+    """Benign rows: the last `frac` of each group by time, cut on benign rows
+    only (the server's attack bursts must not move its benign cutoff).
+    Attack rows: a random `frac`, for early stopping only."""
+    val = np.zeros(len(y), dtype=bool)
+    benign = y == 0
+    val[benign] = time_split(ts[benign], groups[benign], frac)
+    val[~benign] = rng.random(int((~benign).sum())) < frac
     return val
 
 
@@ -207,7 +219,7 @@ def main() -> int:
     y_tr = (tr["label"] != BENIGN).astype(int)
     tr_point = np.where(np.char.startswith(tr["group"], "victim"), "victim", "host")
     rng = np.random.default_rng(SEED)
-    val = np.where(y_tr == 0, time_split(tr["ts"], tr["group"]), rng.random(len(y_tr)) < VAL_FRACTION)
+    val = validation_split(tr["ts"], tr["group"], y_tr, rng)
 
     (Xu, yu_cls), (Xuv, yuv_cls), (Xut, yut_cls) = (
         (lambda X, y: (X[cols].to_numpy(np.float32), y))(*load_split(s)) for s in ("train", "val", "test"))

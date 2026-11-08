@@ -537,9 +537,9 @@ Results: [`results/cic_site_adaptation.json`](results/cic_site_adaptation.json).
 | Model | AUROC at the trained server, later day | AUROC at the new server (22/23 Feb) | Hulk detected | Web attacks detected | False alarms, ordinary hosts | False alarms, trained server | False alarms, new server (22/23 Feb) | UNSW-NB15 test detection |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
 | Release (UNSW-NB15, 10-class) | 0.64 | 0.39/0.46 | 0.0% | 0.0% | 0.9% | 0.9% | 0.1%/0.2% | 77.6% |
-| Binary, UNSW-NB15 only | 0.05 | 0.43/0.57 | 0.0% | 0.0% | 1.1% | 1.4% | 10.8%/0.3% | 78.1% |
-| **Site-adapted** (UNSW-NB15 + 2 site days) | 1.00 | 0.62/0.75 | 100.0% | 64.8% | 2.2% | 3.9% | 44.8%/32.5% | 77.9% |
-| Site-adapted, no `ct_*` features | 0.96 | 0.75/0.97 | 77.3% | 96.1% | 0.7% | 4.3% | 47.0%/35.2% | 71.1% |
+| Binary, UNSW-NB15 only | 0.05 | 0.43/0.57 | 0.0% | 0.0% | 1.1% | 1.7% | 11.0%/0.4% | 78.1% |
+| **Site-adapted** (UNSW-NB15 + 2 site days) | 1.00 | 0.61/0.76 | 100.0% | 73.7% | 2.3% | 3.6% | 44.5%/32.4% | 78.2% |
+| Site-adapted, no `ct_*` features | 0.97 | 0.76/0.97 | 52.3% | 91.1% | 0.7% | 2.5% | 23.1%/2.2% | 71.1% |
 
 AUROC is threshold-free, measured at the attacked server only (attacks
 against that server's own benign traffic), so where a flow was captured
@@ -551,27 +551,30 @@ UNSW-NB15 detection is at each model's own UNSW validation threshold.
 
 - **You cannot threshold your way out.** The table's thresholds are already
   set on the site's own traffic: that brings the UNSW-only model's false
-  alarms to 1.1% on the hosts and 1.4% on the trained server, and it still
+  alarms to 1.1% on the hosts and 1.7% on the trained server, and it still
   detects nothing. Its AUROC at the server is
   0.05 for Hulk, worse than chance: it ranks the flood as *more* benign
   than the server's normal traffic.
 - **Two days of site labels transfer in time on the same server.** The
   site-adapted model detects 100.0% of Hulk, an attack it never saw, a day
-  later (AUROC 1.00), at 3.9% false alarms on that server and
-  2.2% on the ordinary hosts. It still detects 77.9% on
+  later (AUROC 1.00), at 3.6% false alarms on that server and
+  2.3% on the ordinary hosts. It still detects 78.2% on
   UNSW-NB15's test split at that split's own threshold, against the
   release's 77.6%, so nothing was given up.
 - **They do not transfer to another server.** On 172.31.69.28, the
-  site-adapted model's AUROC is 0.62/0.75, and its threshold false-alarms on
+  site-adapted model's AUROC is 0.61/0.76, and its threshold false-alarms on
   a third or more of that server's traffic.
 - **The `ct_*` features learn the capture point.** Every site training
-  attack was captured at the server (98,344 flows, none at the
-  ordinary hosts), against 1,480 benign server flows. The connection
+  attack was captured at the server (98,441 flows, none at the
+  ordinary hosts), against 2,374 benign server flows. The connection
   windows (`ct_*`) count recent traffic *at the sensor*, so they encode
   "this is the attacked server" as much as "this is an attack". Without
-  them, the same training gives AUROC 0.96 on the trained server
-  but 0.75/0.97 on the new one, against 0.62/0.75 with them. Per-flow
-  features carry over to an unseen server; context features do not.
+  them, the same training gives AUROC 0.97 on the trained server
+  but 0.76/0.97 on the new one, against 0.61/0.76 with them, and its
+  false alarms there fall to 23.1%/2.2%. Per-flow features carry over to an
+  unseen server; context features do not. The price: without them it
+  catches only 52.3% of Hulk on the trained server, against
+  100.0%, because a flood is exactly what the connection counts see.
 
 **What it means for the deployment:**
 - **Labels must come from each sensor's own traffic.** The feedback loop
@@ -586,7 +589,7 @@ UNSW-NB15 detection is at each model's own UNSW validation threshold.
 **Limits.** One synthetic network, four ordinary hosts and two servers;
 the attacks come from the dataset's own tooling, and "same server, later
 day" is one day later. The validation traffic that sets the thresholds is
-small for the server (1,686 flows), so its 1% is coarse. Hulk dominates
+small for the server (792 flows), so its 1% is coarse. Hulk dominates
 the trained-server numbers by volume. This is evidence about how to adapt
 the model, not a replacement release: shipping one would need labels from
 the network it watches, which only the deployment can produce.
@@ -952,7 +955,8 @@ python -m src.baselines                  # ~30 min: results/baselines.json
 python -m src.support_floor              # ~5 min: candidate model + results/support_floor.json
 python scripts/cic_ids2018.py fetch      # ~1.3 GB of ranged S3 reads, Zeek in docker
 python scripts/cic_ids2018.py evaluate   # results/cic_ids2018.json
-python scripts/cic_site_adaptation.py    # results/cic_site_adaptation.json (needs the later days' hosts)
+python scripts/cic_ids2018.py fetch --all-hosts  # + ordinary hosts on the test days (~0.8 GB)
+python scripts/cic_site_adaptation.py    # results/cic_site_adaptation.json
 python scripts/drift_dilution.py         # needs lab captures in data/lab (zeek_lab.py --keep)
 python -m pytest -q                      # parity tests run when artifacts exist
 ```
