@@ -1,0 +1,11 @@
+# LF everywhere, including Windows checkouts. The Lambda zip is built from
+# the working tree, so CRLF on one machine meant a different code hash from
+# CI's for identical source (see infra/lambda_package.tf).
+* text=auto eol=lf
+
+# Model and data artefacts are never committed, but never line-convert them.
+*.ubj     binary
+*.parquet binary
+*.pkl     binary
+*.zip     binary
+*.png     binary

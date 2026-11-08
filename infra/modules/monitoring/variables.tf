@@ -68,3 +68,35 @@ variable "log_retention_days" {
 variable "common_tags" {
   type = map(string)
 }
+
+variable "aws_region" {
+  description = "Region the dashboard's metrics live in."
+  type        = string
+}
+
+variable "scorer_function_name" {
+  type = string
+}
+
+variable "api_function_name" {
+  type = string
+}
+
+variable "queue_name" {
+  description = "Flow queue (backlog and age of oldest message)."
+  type        = string
+}
+
+variable "dlq_name" {
+  type = string
+}
+
+variable "serving_alarm_arns" {
+  description = "Alarms owned by the serving module, shown in the dashboard's status row."
+  type        = list(string)
+}
+
+variable "alert_rate_alarm_threshold" {
+  description = "Drawn on the alert-rate chart so it reads like the alarm."
+  type        = number
+}

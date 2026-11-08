@@ -7,6 +7,11 @@ data "archive_file" "lambda_src" {
   type        = "zip"
   source_dir  = "${path.root}/../src"
   output_path = "${path.root}/.build/lambda_src.zip"
+  # Zips record each file's mode, and Windows reports 0666 where Linux CI
+  # sees 0644, so the same source hashed differently per machine and every
+  # local plan showed a phantom code change. Pinned to CI's value; with LF
+  # line endings (.gitattributes) a local build is byte-identical to CI's.
+  output_file_mode = "0644"
 
   excludes = [
     "**/__pycache__/**",
