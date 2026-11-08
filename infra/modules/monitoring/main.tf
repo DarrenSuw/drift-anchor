@@ -185,7 +185,7 @@ resource "aws_cloudwatch_metric_alarm" "drift_job_failed" {
 
 resource "aws_cloudwatch_metric_alarm" "feature_drift" {
   alarm_name          = "${var.prefix}-feature-drift"
-  alarm_description   = "A served feature's daily PSI vs training exceeds the threshold — read reports/drift/ for which one."
+  alarm_description   = "A served feature's daily PSI vs the site baseline (training reference until one is uploaded) exceeds the threshold — read reports/drift/ for which one. Benign workload changes trip it too: rebuild the baseline after them."
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = 1
   metric_name         = "MaxFeaturePSI"
