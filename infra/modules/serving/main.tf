@@ -30,6 +30,14 @@ data "aws_iam_policy_document" "api" {
     resources = [var.alerts_table_arn]
   }
 
+  # Durable label records (labels/<model_version>/<alert_id>.json): write
+  # only, and only under labels/ — the API never reads the prediction log.
+  statement {
+    sid       = "WriteLabels"
+    actions   = ["s3:PutObject"]
+    resources = ["${var.data_bucket_arn}/labels/*"]
+  }
+
   statement {
     sid       = "Logs"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
@@ -70,6 +78,7 @@ resource "aws_lambda_function" "api" {
   environment {
     variables = {
       ALERTS_TABLE = var.alerts_table_name
+      DATA_BUCKET  = var.data_bucket_name
       LOG_LEVEL    = "INFO"
     }
   }

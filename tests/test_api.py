@@ -38,6 +38,19 @@ def table(monkeypatch):
     return t
 
 
+@pytest.fixture
+def s3(monkeypatch):
+    fake = MagicMock()
+    monkeypatch.setattr(api, "s3", fake)
+    monkeypatch.setattr(api, "DATA_BUCKET", "data-bucket")
+    return fake
+
+
+TRIAGED = {"alert_id": AID, "model_version": "xgb-live-v2.1", "status": "triaged",
+           "feedback_verdict": "true_positive", "attack_score": Decimal("0.99"),
+           "features": {"dur": Decimal("0.35"), "proto": "tcp"}}
+
+
 def test_list_alerts_queries_day_index_newest_first(table):
     table.query.return_value = {
         "Items": [{"alert_id": AID, "confidence": Decimal("0.91"), "ts_ms": Decimal(5)}],
@@ -127,3 +140,34 @@ def test_unknown_route_404_and_no_table_access(table):
     assert resp["statusCode"] == 404
     table.query.assert_not_called()
     table.scan.assert_not_called()
+
+
+def test_feedback_writes_a_durable_label_record(table, s3):
+    """Alerts expire after 30 days; the verdict must outlive them, with the
+    raw features, as a training example."""
+    table.update_item.return_value = {"Attributes": TRIAGED}
+    body = json.dumps({"alert_id": AID, "verdict": "true_positive"})
+    assert api.lambda_handler(_event("POST /feedback", body=body), None)["statusCode"] == 200
+    put = s3.put_object.call_args.kwargs
+    assert put["Bucket"] == "data-bucket"
+    assert put["Key"] == f"labels/xgb-live-v2.1/{AID}.json"
+    label = json.loads(put["Body"])
+    assert label["feedback_verdict"] == "true_positive"
+    assert label["features"] == {"dur": 0.35, "proto": "tcp"} and label["attack_score"] == 0.99
+
+
+def test_label_write_failure_is_a_500_so_the_client_retries(table, s3):
+    table.update_item.return_value = {"Attributes": TRIAGED}
+    s3.put_object.side_effect = RuntimeError("s3 down")
+    body = json.dumps({"alert_id": AID, "verdict": "true_positive"})
+    assert api.lambda_handler(_event("POST /feedback", body=body), None)["statusCode"] == 500
+
+
+def test_no_label_for_rejected_or_unknown_feedback(table, s3):
+    bad = json.dumps({"alert_id": AID, "verdict": "maybe"})
+    assert api.lambda_handler(_event("POST /feedback", body=bad), None)["statusCode"] == 400
+    table.update_item.side_effect = ClientError(
+        {"Error": {"Code": "ConditionalCheckFailedException", "Message": ""}}, "UpdateItem")
+    unknown = json.dumps({"alert_id": AID, "verdict": "true_positive"})
+    assert api.lambda_handler(_event("POST /feedback", body=unknown), None)["statusCode"] == 404
+    s3.put_object.assert_not_called()

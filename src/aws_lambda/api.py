@@ -8,6 +8,13 @@ Routes:
 
 Never scores or scans: reads go through the by-day GSI (Query), so cost is
 proportional to the page requested.
+
+Every verdict is also written to S3 as a label record,
+labels/<model_version>/<alert_id>.json: the alert (raw features included)
+plus the verdict. Alerts expire from DynamoDB after 30 days and the
+prediction log after 90; labels never expire, because analyst verdicts are
+the only ground truth a retrain can get from production
+(scripts/export_feedback.py turns them into a training table).
 """
 from __future__ import annotations
 
@@ -30,6 +37,8 @@ logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 ALERTS_TABLE = os.environ.get("ALERTS_TABLE", "drift-anchor-alerts")
+DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
+LABEL_PREFIX = "labels"
 DAY_INDEX = "by-day"
 MAX_LIMIT = 100
 VERDICTS = {"true_positive", "false_positive"}
@@ -37,6 +46,7 @@ _DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 ddb = boto3.resource("dynamodb")
+s3 = boto3.client("s3")
 
 
 class BadRequest(ValueError):
@@ -148,7 +158,27 @@ def post_feedback(body: str | None, caller: str) -> dict:
         if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
             return respond(404, {"error": "alert not found"})
         raise
-    return respond(200, resp["Attributes"])
+    alert = resp["Attributes"]
+    # After the update, so the record is the alert exactly as triaged. If the
+    # write fails the caller gets a 500 and retries; repeating the update is
+    # harmless, and the key is per alert, so the latest verdict wins.
+    write_label(alert)
+    return respond(200, alert)
+
+
+def label_key(alert: dict) -> str:
+    return f"{LABEL_PREFIX}/{alert['model_version']}/{alert['alert_id']}.json"
+
+
+def write_label(alert: dict) -> None:
+    if not DATA_BUCKET:
+        return
+    s3.put_object(
+        Bucket=DATA_BUCKET,
+        Key=label_key(alert),
+        Body=json.dumps(alert, default=_json_default, sort_keys=True).encode(),
+        ContentType="application/json",
+    )
 
 
 def lambda_handler(event: dict, context: Any) -> dict:

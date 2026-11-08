@@ -49,6 +49,8 @@ def test_attack_flow_writes_one_alert_with_decimals_and_shap(aws):
     kwargs = table.put_item.call_args.kwargs
     item = kwargs["Item"]
     assert kwargs["ConditionExpression"] == "attribute_not_exists(alert_id)"
+    # Raw features ride on the alert, so a verdict on it is a training example.
+    assert item["features"]["dur"] == Decimal("0.35") and item["features"]["proto"] == "tcp"
     assert item["predicted_class"] == "Exploits"
     assert isinstance(item["confidence"], Decimal)
     assert item["attack_score"] >= item["alert_threshold"] == Decimal("0.5")
