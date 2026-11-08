@@ -880,6 +880,11 @@ recent traffic brings both under 1%
   prediction log you vouch for. For each sensor you name, it sets the
   threshold at which 1% of those flows would have alerted, and writes
   `references/<version>/thresholds.json`.
+  - Uploading needs `--sensors` or an explicit `--all-sensors`.
+  - Updating one sensor keeps the others' thresholds (`--replace` starts
+    over).
+  - The threshold clears the log's 6-decimal rounding, so repeated flows
+    cannot slip past it.
 - **How the scorer uses them:**
   - it re-reads the file every 5 minutes and uses a sensor's own
     threshold when there is one, the bundle's otherwise;

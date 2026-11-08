@@ -1,7 +1,7 @@
 """
 Per-sensor alert thresholds, from days of each sensor's traffic you vouch for.
 
-    python scripts/sensor_thresholds.py --end 2026-11-14 --days 7                 # dry run
+    python scripts/sensor_thresholds.py --end 2026-11-14 --days 7 --all-sensors   # dry run
     python scripts/sensor_thresholds.py --end 2026-11-14 --days 7 --sensors s1 s2 --upload
 
 Why: one threshold cannot fit every sensor. The release's was chosen so 1%
@@ -50,17 +50,24 @@ from contracts import is_synthetic_sensor  # noqa: E402
 
 MIN_ROWS = 1000      # at 1%, the threshold then rests on at least 10 flows above it
 TARGET_FPR = 0.01    # the release's own target (src/train_select.py DEPLOY_TARGET_FPR)
+LOG_RESOLUTION = 1e-6  # the prediction log rounds attack_score to 6 decimals (scorer.SCORE_DECIMALS)
 
 
-def threshold_for_fpr(benign_scores, target_fpr: float) -> float:
+def threshold_for_fpr(benign_scores, target_fpr: float, resolution: float = 0.0) -> float:
     """Lowest threshold at which at most target_fpr of benign scores alert
     (score >= t). Same rule as src.train_select.threshold_for_fpr, without
-    its training dependencies."""
+    its training dependencies.
+
+    resolution: the rounding of the input scores. The prediction log keeps
+    SCORE_DECIMALS decimals, but the scorer compares unrounded scores, so a
+    flow logged as v may really score up to v + resolution/2. The threshold
+    is placed above that whole interval; otherwise repetitive traffic that
+    scores just above its logged value would all alert."""
     desc = np.sort(np.asarray(benign_scores, dtype=np.float64))[::-1]
     k = int(np.floor(target_fpr * len(desc)))
     if k >= len(desc):
         return 0.0
-    return float(np.nextafter(desc[k], np.inf))
+    return float(min(np.nextafter(desc[k] + resolution / 2, np.inf), 1.0))
 
 
 def per_sensor_scores(rows: list[dict]) -> dict[str, list[float]]:
@@ -92,7 +99,7 @@ def build_thresholds(scores: dict[str, list[float]], bundle_threshold: float, ve
             skipped[sensor] = f"{len(vals)} flows, need {min_rows}"
             continue
         s = np.asarray(vals)
-        q = threshold_for_fpr(s, target_fpr)
+        q = threshold_for_fpr(s, target_fpr, resolution=LOG_RESOLUTION)
         t = q if allow_lower else max(q, bundle_threshold)
         sensors[sensor] = {
             "threshold": t,
@@ -114,6 +121,42 @@ def build_thresholds(scores: dict[str, list[float]], bundle_threshold: float, ve
     }
 
 
+def merge_with_existing(new: dict, existing: dict | None, replace: bool = False) -> tuple[dict, list[str]]:
+    """Keep the existing file's thresholds for sensors this run did not set,
+    so updating one sensor never silently drops another's (which would send
+    it back to the release threshold and restart its alert flood). Returns
+    (merged report, sensors kept from the existing file)."""
+    if replace or not existing or existing.get("model_version") != new["model_version"]:
+        return new, []
+    kept = sorted(set(existing.get("sensors", {})) - set(new["sensors"]))
+    merged = dict(new)
+    merged["sensors"] = {**{s: existing["sensors"][s] for s in kept}, **new["sensors"]}
+    return merged, kept
+
+
+def read_sensor_rows(s3, bucket: str, day: str, version: str, sensors: set[str] | None) -> list[dict]:
+    """One day of the prediction log, every row of the selected real sensors.
+    Unlike the drift job's reader there is no row cap (a busy day must not
+    make a small sensor look short of data), and only the three fields this
+    needs are kept."""
+    import gzip
+
+    rows = []
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=f"predictions/dt={day}/"):
+        for obj in page.get("Contents", []):
+            body = gzip.decompress(s3.get_object(Bucket=bucket, Key=obj["Key"])["Body"].read())
+            for line in body.decode().splitlines():
+                row = json.loads(line)
+                sensor = row.get("sensor_id")
+                if (row.get("model_version") != version or "attack_score" not in row
+                        or not sensor or is_synthetic_sensor(sensor)
+                        or (sensors is not None and sensor not in sensors)):
+                    continue
+                rows.append({"sensor_id": sensor, "flow_id": row.get("flow_id"),
+                             "attack_score": row["attack_score"]})
+    return rows
+
+
 def tf_output(name: str) -> str:
     return subprocess.check_output(
         ["terraform", f"-chdir={ROOT / 'infra'}", "output", "-raw", name], text=True
@@ -124,20 +167,27 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--end", required=True, help="last UTC day of the window, YYYY-MM-DD")
     ap.add_argument("--days", type=int, default=7)
-    ap.add_argument("--sensors", nargs="*", help="only these sensors (the ones you vouch for)")
+    who = ap.add_mutually_exclusive_group()
+    who.add_argument("--sensors", nargs="+", help="the sensors you vouch for these days for")
+    who.add_argument("--all-sensors", action="store_true", help="vouch for every sensor's traffic")
     ap.add_argument("--target-fpr", type=float, default=TARGET_FPR)
     ap.add_argument("--min-rows", type=int, default=MIN_ROWS)
     ap.add_argument("--allow-lower", action="store_true", help="let a threshold fall below the release's")
     ap.add_argument("--upload", action="store_true", help="write it where the scorer reads it")
+    ap.add_argument("--replace", action="store_true",
+                    help="drop thresholds of sensors not in this run (default: keep them)")
     ap.add_argument("--region", default="ap-southeast-1")
     args = ap.parse_args()
     datetime.strptime(args.end, "%Y-%m-%d")
     if not 0 < args.target_fpr < 1:
         raise SystemExit("--target-fpr must be between 0 and 1")
+    if args.upload and not (args.sensors or args.all_sensors):
+        raise SystemExit("--upload needs --sensors (the ones you vouch for) or --all-sensors")
 
     # The drift module builds its AWS clients at import (it is a Lambda).
     os.environ.setdefault("AWS_DEFAULT_REGION", args.region)
     import boto3
+    from botocore.exceptions import ClientError
     from aws_lambda import drift, scorer
 
     s3 = boto3.client("s3", region_name=args.region)
@@ -147,12 +197,14 @@ def main() -> int:
     bundle_threshold = float(spec["decision"]["threshold"])
 
     days = drift._days_ending(args.end, max(args.days, 1))
+    selected = set(args.sensors) if args.sensors else None
     rows: list[dict] = []
     for day in days:
-        rows += drift.read_predictions(day, spec["version"])[0]
+        rows += read_sensor_rows(s3, drift.DATA_BUCKET, day, spec["version"], selected)
     report = build_thresholds(per_sensor_scores(rows), bundle_threshold, spec["version"], days,
-                              args.target_fpr, args.min_rows, args.allow_lower,
-                              set(args.sensors) if args.sensors else None)
+                              args.target_fpr, args.min_rows, args.allow_lower, selected)
+    for sensor in sorted((selected or set()) - set(report["sensors"]) - set(report["skipped"])):
+        report["skipped"][sensor] = "no flows in the window"
     print(f"{spec['version']}, {days[0]}..{days[-1]}, release threshold {bundle_threshold:.4f}:")
     for sensor, v in report["sensors"].items():
         print(f"  {sensor}: {v['rows']:,} flows, {100 * v['alert_rate_at_bundle_threshold']:.2f}% alert today -> "
@@ -164,6 +216,18 @@ def main() -> int:
         print("FAIL: no sensor has enough flows; widen the window (--days)")
         return 1
     key = scorer.thresholds_key(spec["version"])
+    try:
+        existing = json.loads(s3.get_object(Bucket=drift.DATA_BUCKET, Key=key)["Body"].read())
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") not in ("NoSuchKey", "404"):
+            raise
+        existing = None
+    report, kept = merge_with_existing(report, existing, args.replace)
+    for sensor in kept:
+        print(f"  {sensor}: kept from the current file ({report['sensors'][sensor]['threshold']:.4f})")
+    if existing and args.replace:
+        dropped = sorted(set(existing.get("sensors", {})) - set(report["sensors"]))
+        print(f"  --replace: dropping {', '.join(dropped) or 'nothing'}")
     if not args.upload:
         print(f"dry run: would write s3://{drift.DATA_BUCKET}/{key}")
         return 0

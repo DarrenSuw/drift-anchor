@@ -65,6 +65,9 @@ ALERT_TTL_DAYS = int(os.environ.get("ALERT_TTL_DAYS", "30"))
 # How long a warm container trusts its copy of the per-sensor thresholds, so
 # an operator's upload takes effect within minutes, without a redeploy.
 THRESHOLDS_TTL_S = float(os.environ.get("THRESHOLDS_TTL_S", "300"))
+# Decimals of attack_score in the prediction log. Thresholds derived from the
+# log (scripts/sensor_thresholds.py) account for this rounding.
+SCORE_DECIMALS = 6
 TOP_K = 5
 
 s3 = boto3.client("s3")
@@ -390,7 +393,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 "sensor_id": message["sensor_id"],
                 "ts": message["ts"],
                 "model_version": bundle.version,
-                "attack_score": round(float(score[i]), 6),
+                "attack_score": round(float(score[i]), SCORE_DECIMALS),
                 "alert": bool(score[i] >= decision[i][0]),
                 **({"threshold": decision[i][0]} if decision[i][1] == "sensor" else {}),
                 "attack_type": bundle.class_names[kind[i]],
