@@ -37,3 +37,14 @@ def test_cell_weights_skip_empty_cells():
 def test_refused_connections_are_not_attacks_and_days_do_not_overlap():
     assert ad.NOT_ATTACKS == {"FTP-BruteForce", "DoS attacks-SlowHTTPTest"}
     assert not set(ad.TRAIN_DAYS) & set(ad.TEST_DAYS)
+
+
+def test_attack_bursts_do_not_move_the_benign_cutoff():
+    """Regression: the server's group holds early benign rows and a late
+    attack burst. Cutting on all rows put ~all benign into validation."""
+    ts = np.concatenate([np.arange(100, dtype=float), 1000 + np.arange(900, dtype=float)])
+    y = np.array([0] * 100 + [1] * 900)
+    groups = np.array(["victim"] * 1000)
+    val = ad.validation_split(ts, groups, y, np.random.default_rng(0), frac=0.25)
+    assert val[y == 0].sum() == 25 and val[:75].sum() == 0  # the last quarter of benign, by time
+    assert 0.2 < val[y == 1].mean() < 0.3                     # attacks: a random quarter
