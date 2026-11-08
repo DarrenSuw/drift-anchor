@@ -304,6 +304,13 @@ EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs trai
   `AlertRate` / `FlowsScored` metrics the alarm and dashboard read.
 - **Version guard** — the layer's XGBoost must be ≥ the export version (an
   older 3.0.x silently drops the per-class `base_score`; e2e caught it).
+- **Dashboard** — one CloudWatch page (`terraform output dashboard_url`):
+  traffic and alerts, alert rate, rejected input, scorer errors and latency,
+  queue backlog and DLQ depth, API and drift-job errors, and daily PSI, under
+  a status row showing every alarm's state. Thresholds are drawn on the
+  alert-rate, scorer-error and PSI charts; the DLQ and drift-job alarms fire
+  on any non-zero value. The page opens on the last 3 days so the daily PSI
+  points are in view.
 
 ### Infrastructure and delivery
 
@@ -326,6 +333,12 @@ IAM roles only named `drift-anchor-*` *and* carrying the workload permissions
 boundary, cannot touch its own roles, the boundary, the budget or the state
 bucket.
 
+Every action is pinned to a commit SHA (a moved tag cannot run new code in
+the job that holds the deploy role); Dependabot keeps the pins current. The
+Lambda zip is reproducible: with LF line endings and a fixed file mode, a
+build on Windows is byte-identical to CI's, so a local `terraform plan` shows
+real code changes only.
+
 ### Cost: designed for $0
 
 | Resource | Always-free allowance | This project |
@@ -333,7 +346,7 @@ bucket.
 | Lambda | 1M requests, 400k GB-s / month | scorer, API, daily drift job |
 | SQS | 1M requests / month | idle long-polling ≈ 650k / month; `pipeline_enabled = false` stops it |
 | DynamoDB on-demand | 25 GB storage; pay per request | $0 idle; alerts expire after 30 days (TTL) |
-| CloudWatch | 10 custom metrics, 10 alarms, 5 GB logs | 8 metrics, 5 alarms, 14-day log retention |
+| CloudWatch | 10 custom metrics, 10 alarms, 3 dashboards, 5 GB logs | 9 metrics per served model version (metered only while published), 5 alarms, 1 dashboard (~18 metrics of 50), 14-day log retention |
 | SNS | 1M publishes, 1,000 emails | alerts + ops alarms |
 | EventBridge Scheduler | 14M invocations / month | 30 |
 | S3 | — (12-month tier only) | ~70 MB model + small logs ≈ $0.002/month; old model versions expire after 30 days, predictions after 90 |
@@ -359,7 +372,8 @@ python scripts/release_model.py --version xgb-live-v2.1
 
 # app stack (normally CI on merge to main)
 cd infra && terraform init && terraform apply
-python scripts/e2e_check.py --n 200
+python scripts/e2e_check.py --n 200      # CI runs the fixture version after every deploy
+terraform output dashboard_url
 aws lambda invoke --function-name drift-anchor-drift --payload '{"day":"YYYY-MM-DD"}' \
   --cli-binary-format raw-in-base64-out out.json
 awscurl --service execute-api --region ap-southeast-1 "$(terraform output -raw api_url)alerts"
