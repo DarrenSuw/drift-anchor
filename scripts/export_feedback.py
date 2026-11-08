@@ -49,7 +49,7 @@ from contracts import is_synthetic_sensor  # noqa: E402
 
 LABEL_PREFIX = "labels/"
 VERDICT_TO_ATTACK = {"true_positive": 1, "false_positive": 0}
-META = ["verdict", "model_version", "alert_id", "flow_id", "sensor_id", "ts_ms",
+META = ["verdict", "detector", "model_version", "alert_id", "flow_id", "sensor_id", "ts_ms",
         "attack_score", "feedback_at_ms"]
 
 
@@ -96,14 +96,17 @@ def labels_to_rows(labels: list[dict], include_synthetic: bool = False) -> tuple
         row["attack_type"] = label.get("predicted_class") if is_attack else "Normal"
         row.update({k: label.get(k) for k in META})
         row["verdict"] = verdict
+        row["detector"] = label.get("detector") or "model"
         rows.append(row)
     return rows, skipped
 
 
 def summarise(rows: list[dict]) -> list[str]:
+    # Per release, and per detector: the scan test's precision is not the model's.
     by_version: dict[str, Counter] = {}
     for r in rows:
-        by_version.setdefault(r["model_version"], Counter())[r["verdict"]] += 1
+        key = r["model_version"] if r["detector"] == "model" else f"{r['model_version']} ({r['detector']})"
+        by_version.setdefault(key, Counter())[r["verdict"]] += 1
     lines = []
     for version, c in sorted(by_version.items()):
         tp, fp = c["true_positive"], c["false_positive"]

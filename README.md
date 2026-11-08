@@ -23,6 +23,14 @@ TCP window, jitter, RTT, loss, ISNs, HTTP/FTP joins) add nothing measurable.
 The paper-style L0 number is not worth the train/serve skew. Full report:
 [`results/EVALUATION.md`](results/EVALUATION.md).
 
+**Checked on real packets, too.** A real-Zeek lab ([below](#real-zeek-real-packets-lab-check))
+found what the test split cannot: the model misses an nmap SYN scan
+entirely (UNSW-NB15 has almost no half-open flows), and drift measured
+against the training data fires on any new network. Both are handled in the
+deployment rather than hidden: a per-source sequential scan test on the
+sensor raises its own alerts, and drift is measured against the site's own
+baseline.
+
 ---
 
 ## Dataset & Preprocessing
@@ -143,10 +151,10 @@ pages, a 2 MB download and 404s) and an nmap SYN scan of ports 1-1024. The
 report records the image digests and tool versions that produced it, and
 each run uses its own container and network names.
 
-| Phase | Flows | Alerts | Max PSI vs training reference | Max PSI vs site baseline |
-|---|--:|--:|--:|--:|
-| benign (2nd window) | 145 | 0 | 8.4 (20/21 features > 0.25) | 0.28 (2/21) |
-| nmap SYN scan | 1,032 | **0** | 12.6 (20/21 features > 0.25) | **16.48** (19/21) |
+| Phase | Flows | Model alerts | Max PSI vs training reference | Max PSI vs site baseline | Scan-test detections |
+|---|--:|--:|--:|--:|--:|
+| benign (2nd window) | 144 | 0 | 8.4 (20/21 features > 0.25) | 0.17 (0/21) | 0 |
+| nmap SYN scan | 1,032 | **0** | 13.0 (20/21 features > 0.25) | **16.32** (19/21) | **1** |
 
 Two findings, both kept rather than tuned away:
 
@@ -162,11 +170,37 @@ Two findings, both kept rather than tuned away:
   new network.** Any network is far from the 2015 testbed on nearly every
   feature, so the benign window alone drifts 20 of 21 features. Against a
   baseline built from the site's own earlier benign traffic
-  (`inference.drift.site_reference`), benign stays near the 0.25 line and
-  the scan is far above it. The residual benign PSI is mostly the
-  small-sample noise of a ~145-flow window (PSI's sampling bias scales
-  with (bins-1)(1/n+1/m); two runs gave 0.64 and 0.28); at daily
+  (`inference.drift.site_reference`), benign stays around or under the 0.25
+  line and the scan is far above it. The residual benign PSI is mostly the
+  small-sample noise of a ~144-flow window (PSI's sampling bias scales
+  with (bins-1)(1/n+1/m); across runs it read 0.18-0.64); at daily
   production volume it is far smaller.
+
+**Closing the scan gap without pretending the data has it.** Retraining
+cannot fix the first finding: the dataset does not contain the pattern, and
+training on lab-made scans then scoring the same lab would be circular. A
+scan is a property of a *source* across flows, so the sensor now runs a
+**Threshold Random Walk** (Jung, Paxson, Berger & Balakrishnan, IEEE S&P
+2004; `src/ingestion/scan_detector.py`): every first contact from a source
+to a new (host, port) either completes the TCP handshake or fails, and
+Wald's sequential test moves a likelihood ratio between "benign"
+(P(success) = 0.8) and "scanner" (0.2) until it crosses beta/alpha = 99
+(alpha 0.01, beta 0.99, the paper's defaults: four failed first contacts in
+a row). In the lab it flags the nmap source exactly once, after its 4th
+probe, while the model still scores every scan flow as benign. The
+detection rides on the triggering flow's message (`detections`, an
+optional contract field) and becomes its own alert (`detector: trw_scan`,
+the walk as evidence, no borrowed model explanation); drift reports keep
+the model's precision apart from the detector's. Limits, stated: the lab's
+benign traffic hits one service, so zero benign detections there says
+little about false positives. alpha bounds the false-alarm chance of one
+walk under the test's assumptions; the walk restarts after every "benign"
+decision so a source that turns hostile later is still caught, which means
+a benign source watched for days gets many walks and is *not* held to 1%
+overall. A busy client with a 20% failure rate never triggers it in the
+tests (`tests/test_scan_detector.py`). A slow scan that mixes in
+successful contacts, or one spread across many sources, is outside what it
+catches.
 
 ## v1 Ablation Findings (argmax decision, kept for history)
 
@@ -233,6 +267,8 @@ headline metrics and should not appear in capability claims.
 ```
 Zeek conn.log  ->  zeek_parser.py  ->  feature_extractor.py  ->  sqs_publisher.py
     (TSV)           (generator)       (stateful, windowed)    (local | SQS)
+                         └────────>  scan_detector.py  (per-source sequential test;
+                                     a detection rides on the triggering flow)
 ```
 
 **`zeek_parser.py`** reads the Zeek TSV header block to discover the field list,

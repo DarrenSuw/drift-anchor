@@ -221,3 +221,56 @@ def test_synthetic_only_batch_emits_no_alert_rate(aws, capsys):
     scorer.lambda_handler({"Records": [_record("t", test_attack)]}, None)
     emf = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert "AlertRate" not in emf and emf["FlowsScored"] == 0 and emf["SyntheticFlows"] == 1
+
+
+
+def _scan_msg(uid, dur, sensor="lab"):
+    msg = _msg(uid, dur)
+    msg["sensor_id"] = sensor
+    msg["detections"] = [{"detector": "trw_scan", "verdict": "scanner", "src_ip": "10.0.0.5",
+                          "first_contacts": 4, "failed_first_contacts": 4,
+                          "log_likelihood_ratio": 5.5452, "threshold": 4.5951,
+                          "params": {"theta0": 0.8, "theta1": 0.2, "alpha": 0.01, "beta": 0.99}}]
+    return msg
+
+
+def test_sensor_detection_becomes_its_own_alert(aws):
+    """A scan the model scores as benign (dur 0.65 here) still alerts, as the
+    detector's alert, with its evidence and no borrowed model explanation."""
+    table, sns, s3 = aws
+    out = scorer.lambda_handler({"Records": [_record("m1", _scan_msg("C9", 0.65))]}, None)
+    assert out == {"batchItemFailures": []}
+    table.put_item.assert_called_once()
+    item = table.put_item.call_args.kwargs["Item"]
+    assert item["detector"] == "trw_scan" and item["predicted_class"] == "Reconnaissance"
+    assert item["explanation_type"] == "sequential_hypothesis_test" and item["top_features"] == []
+    assert item["confidence"] is None and item["evidence"]["failed_first_contacts"] == 4
+    assert item["alert_id"] != scorer.alert_id_for(item["flow_id"], item["model_version"])
+    sns.publish.assert_called_once()
+    assert "trw_scan" in sns.publish.call_args.kwargs["Subject"]
+    row = json.loads(gzip.decompress(s3.put_object.call_args.kwargs["Body"]).decode())
+    assert row["detections"] == ["trw_scan"] and row["alert"] is False
+
+
+def test_model_and_detector_alert_on_the_same_flow_separately(aws):
+    table, sns, _ = aws
+    scorer.lambda_handler({"Records": [_record("m1", _scan_msg("C9", 0.35))]}, None)
+    items = [c.kwargs["Item"] for c in table.put_item.call_args_list]
+    assert sorted(i["detector"] for i in items) == ["model", "trw_scan"]
+    assert len({i["alert_id"] for i in items}) == 2
+    assert sns.publish.call_count == 2
+
+
+def test_synthetic_detection_is_stored_but_not_notified(aws):
+    table, sns, _ = aws
+    scorer.lambda_handler({"Records": [_record("m1", _scan_msg("C9", 0.65, sensor="e2e-ab12"))]}, None)
+    table.put_item.assert_called_once()
+    sns.publish.assert_not_called()
+
+
+def test_detection_alert_write_failure_retries_the_record_once(aws):
+    table, _, _ = aws
+    table.put_item.side_effect = ClientError({"Error": {"Code": "ProvisionedThroughputExceededException",
+                                                        "Message": ""}}, "PutItem")
+    out = scorer.lambda_handler({"Records": [_record("m1", _scan_msg("C9", 0.35))]}, None)
+    assert out == {"batchItemFailures": [{"itemIdentifier": "m1"}]}  # both writes failed, one retry

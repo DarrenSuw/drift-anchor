@@ -72,3 +72,15 @@ def test_empty_export_still_rewrites_the_output(tmp_path, monkeypatch):
     assert ef.main() == 0
     table = pd.read_parquet(out)
     assert len(table) == 0 and list(table.columns) == ef.COLUMNS
+
+
+
+def test_detector_alerts_are_labelled_and_summarised_apart():
+    scan = _label("true_positive", aid="s1", cls="Reconnaissance")
+    scan["detector"] = "trw_scan"
+    rows, _ = ef.labels_to_rows([_label("true_positive", aid="m1"), scan])
+    assert {r["detector"] for r in rows} == {"model", "trw_scan"}
+    assert ef.summarise(rows) == [
+        "  xgb-live-v2.1: 1 reviewed, 1 true positive, 0 false positive, observed precision 1.000",
+        "  xgb-live-v2.1 (trw_scan): 1 reviewed, 1 true positive, 0 false positive, observed precision 1.000",
+    ]
