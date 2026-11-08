@@ -929,9 +929,9 @@ needs. Listed so nobody has to infer them from caveats.
      (52% vs 100% of Hulk).
 2. **No false-positive rate on real benign traffic.** On a second,
    independently generated network (CSE-CIC-IDS2018's ordinary hosts):
-   - the release false-alarms on 7.1% of flows;
-   - per-sensor thresholds bring that under 1% (they now ship;
-     runbook);
+   - the release false-alarms on 6.7% of flows on the test days;
+   - per-sensor thresholds bring that to 0.9% on the same flows (they now
+     ship; runbook);
    - the scan test raises 0.75 false alarms per host-day.
 
    That network is still synthetic. A few days of real, consenting traffic,
