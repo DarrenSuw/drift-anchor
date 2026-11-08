@@ -23,6 +23,14 @@ TCP window, jitter, RTT, loss, ISNs, HTTP/FTP joins) add nothing measurable.
 The paper-style L0 number is not worth the train/serve skew. Full report:
 [`results/EVALUATION.md`](results/EVALUATION.md).
 
+**Checked on real packets, too.** A real-Zeek lab ([below](#real-zeek-real-packets-lab-check))
+found what the test split cannot: the model misses an nmap SYN scan
+entirely (UNSW-NB15 has almost no half-open flows), and drift measured
+against the training data fires on any new network. Both are handled in the
+deployment rather than hidden: a per-source sequential scan test on the
+sensor raises its own alerts, and drift is measured against the site's own
+baseline.
+
 ---
 
 ## Dataset & Preprocessing
@@ -185,9 +193,12 @@ optional contract field) and becomes its own alert (`detector: trw_scan`,
 the walk as evidence, no borrowed model explanation); drift reports keep
 the model's precision apart from the detector's. Limits, stated: the lab's
 benign traffic hits one service, so zero benign detections there says
-little about false positives; the false-alarm bound is alpha under the
-test's assumptions, and a busy client with a 20% failure rate never
-triggers it (`tests/test_scan_detector.py`). A slow scan that mixes in
+little about false positives. alpha bounds the false-alarm chance of one
+walk under the test's assumptions; the walk restarts after every "benign"
+decision so a source that turns hostile later is still caught, which means
+a benign source watched for days gets many walks and is *not* held to 1%
+overall. A busy client with a 20% failure rate never triggers it in the
+tests (`tests/test_scan_detector.py`). A slow scan that mixes in
 successful contacts, or one spread across many sources, is outside what it
 catches.
 
