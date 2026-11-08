@@ -108,6 +108,7 @@ probability.
 | Attack families never trained on? | 49.8% detected, against 77.5% when trained on. Generic 98.4% → 15.9%, Fuzzers 37.2% → 6.6% | `results/leave_one_out.json` |
 | Real Zeek, another network? | **0 alerts on 4,617 attack flows** (nmap, nikto, HTTP flood, SSH brute force) | `results/zeek_lab.json` |
 | An independent labelled dataset? | CSE-CIC-IDS2018 through real Zeek: **1 alert on 2,234,214 attack flows**; **7.1%** false alarms on ordinary hosts (CI 7.0-7.3) | `results/cic_ids2018.json` |
+| Does a little site data fix it? | On the server it came from, yes: two labelled days detect a never-seen DoS a day later (AUROC 1.00, 3.6% server false alarms), UNSW-NB15 unchanged (78.2%). On a server never labelled, no (AUROC 0.61-0.76) | `results/cic_site_adaptation.json` |
 | Does masking rare categories fix that? | Partly. Ordinary-host false alarms fall to 6.0%, UNSW test unchanged; not shipped | `results/support_floor.json` |
 
 ## Limitations
@@ -115,7 +116,9 @@ probability.
 - **It does not transfer to a new network.** Every number above describes
   UNSW-NB15. On a lab network it detected nothing, so treat it as a
   research artefact until it has been evaluated on, and likely retrained
-  with, labelled traffic from the network it watches.
+  with, labelled traffic from the network it watches. That labelling has
+  to be per sensor: labels from one server carried over to later days on
+  it, but not to another server.
 - **It treats TLS as hostile.** All 63 TLS (`ssl`) flows in UNSW-NB15's
   training split are attacks. On CSE-CIC-IDS2018's ordinary hosts, 64% of
   its false alerts are TLS flows, and modern traffic is mostly TLS.

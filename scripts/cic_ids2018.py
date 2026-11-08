@@ -78,6 +78,7 @@ RETRIES = 10
 DEVELOPMENT_DAY = "Thursday-15-02-2018"  # where the TLS artefact was diagnosed
 WORKDAY_START_HOUR = 8
 
+ORDINARY_HOSTS = ["172.31.64.100", "172.31.64.101", "172.31.64.103", "172.31.64.104"]
 DAYS = {
     "Wednesday-14-02-2018": {"victim": "172.31.69.25", "members": ["UCAP172.31.69.25"],
                              "benign_hosts": ["172.31.64.100", "172.31.64.101", "172.31.64.103", "172.31.64.104"]},
@@ -271,13 +272,17 @@ def zeek(pcap: Path, out_dir: Path) -> Path:
     return out_dir / "conn.log"
 
 
-def fetch(days: list[str]) -> None:
+def fetch(days: list[str], all_hosts: bool = False) -> None:
+    """Victims and the day's ordinary hosts; with all_hosts, the four
+    ORDINARY_HOSTS on every day (scripts/cic_site_adaptation.py needs them on
+    its test days too, where this evaluation does not use them)."""
     for day in days:
         cfg, d = DAYS[day], DATA / day
         d.mkdir(parents=True, exist_ok=True)
         z = zipfile.ZipFile(RangeFile(s3_url(f"Original Network Traffic and Log data/{day}/pcap.zip")))
+        hosts = sorted(set(cfg["benign_hosts"]) | (set(ORDINARY_HOSTS) if all_hosts else set()))
         members = [("victim", m) for m in cfg["members"]] + [
-            ("host", f"capEC2AMAZ-O4EL3NG-{h}") for h in cfg["benign_hosts"]]
+            ("host", f"capEC2AMAZ-O4EL3NG-{h}") for h in hosts]
         for role, member in members:
             stem = f"{role}-{member.replace('.pcap', '')}"
             if (d / stem / "conn.log").exists():
@@ -587,10 +592,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("command", choices=("fetch", "evaluate"))
     ap.add_argument("--days", nargs="*", default=list(DAYS), choices=list(DAYS))
+    ap.add_argument("--all-hosts", action="store_true",
+                    help="fetch the four ordinary hosts on every day (for scripts/cic_site_adaptation.py)")
     ap.add_argument("--version", default="xgb-live-v2.1")
     args = ap.parse_args()
     if args.command == "fetch":
-        fetch(args.days)
+        fetch(args.days, all_hosts=args.all_hosts)
         return 0
     report = evaluate(args.version)
     OUT.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
