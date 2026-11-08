@@ -11,10 +11,10 @@ ef = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ef)
 
 
-def _label(verdict, *, sensor="lab-01", features=None, cls="Exploits", aid="a1"):
+def _label(verdict, *, sensor="lab-01", features=None, cls="Exploits", aid="a1", at=2):
     return {"alert_id": aid, "flow_id": f"{sensor}:{aid}", "sensor_id": sensor,
             "model_version": "xgb-live-v2.1", "predicted_class": cls, "attack_score": 0.99,
-            "ts_ms": 1, "feedback_at_ms": 2, "feedback_verdict": verdict,
+            "ts_ms": 1, "feedback_at_ms": at, "feedback_verdict": verdict,
             "features": raw_features(0.35) if features is None else features}
 
 
@@ -30,9 +30,9 @@ def test_verdicts_become_binary_labels_with_the_raw_features():
 
 
 def test_skips_are_counted_by_reason():
-    labels = [_label(None), _label("true_positive", sensor="e2e-ab12"),
-              _label("true_positive", features="gone"),
-              _label("true_positive", features={"dur": 1.0})]
+    labels = [_label(None, aid="a1"), _label("true_positive", sensor="e2e-ab12", aid="a2"),
+              _label("true_positive", features="gone", aid="a3"),
+              _label("true_positive", features={"dur": 1.0}, aid="a4")]
     rows, skipped = ef.labels_to_rows(labels)
     assert rows == []
     assert skipped == {"no verdict": 1, "synthetic sensor": 1,
@@ -50,3 +50,25 @@ def test_summary_reports_observed_precision_per_release():
                                  _label("false_positive", aid="a3")])
     assert ef.summarise(rows) == ["  xgb-live-v2.1: 3 reviewed, 2 true positive, 1 false positive, "
                                   "observed precision 0.667"]
+
+
+def test_newest_verdict_per_alert_wins_whatever_the_listing_order():
+    newer, older = _label("false_positive", at=20), _label("true_positive", at=10)
+    for labels in ([older, newer], [newer, older]):
+        rows, skipped = ef.labels_to_rows(labels)
+        assert [r["verdict"] for r in rows] == ["false_positive"]
+        assert skipped == {"superseded by a newer verdict on the same alert": 1}
+
+
+def test_empty_export_still_rewrites_the_output(tmp_path, monkeypatch):
+    """A stale table from another release must not survive an export that
+    found nothing to write."""
+    import pandas as pd
+    out = tmp_path / "labels.parquet"
+    pd.DataFrame([{"stale": 1}]).to_parquet(out)
+    monkeypatch.setattr(ef, "tf_output", lambda name: "data-bucket")
+    monkeypatch.setattr(ef, "read_labels", lambda *a: [])
+    monkeypatch.setattr("sys.argv", ["export_feedback.py", "--out", str(out)])
+    assert ef.main() == 0
+    table = pd.read_parquet(out)
+    assert len(table) == 0 and list(table.columns) == ef.COLUMNS

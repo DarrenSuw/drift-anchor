@@ -291,9 +291,12 @@ EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs trai
   one row per `flow_id` so a replay cannot skew PSI or the alert rate.
 - **Explanations** — per-flow TreeSHAP on the benign-class margin (features
   pushing the flow *away from benign*), from native XGBoost.
-- **Feedback becomes training data** — every verdict is also written to
-  `s3://<data bucket>/labels/<model_version>/<alert_id>.json`: the alert with
-  its raw features, plus the verdict. Alerts expire from DynamoDB after 30
+- **Feedback becomes training data** — every accepted verdict is also written
+  to `s3://<data bucket>/labels/<model_version>/<alert_id>/<feedback_at_ms>.json`:
+  the alert with its raw features, plus the verdict. Verdicts on an alert are
+  strictly ordered (DynamoDB accepts one only if it is newer than the stored
+  one; a stale concurrent one gets a 409), each has its own key, and the
+  export keeps the newest, so an older verdict can never end up as the label. Alerts expire from DynamoDB after 30
   days and the prediction log after 90; labels are never expired, because
   analyst verdicts are the only ground truth production yields.
   `scripts/export_feedback.py` turns them into a training table (raw

@@ -48,6 +48,7 @@ def s3(monkeypatch):
 
 TRIAGED = {"alert_id": AID, "model_version": "xgb-live-v2.1", "status": "triaged",
            "feedback_verdict": "true_positive", "attack_score": Decimal("0.99"),
+           "feedback_at_ms": Decimal("1794100000123"),
            "features": {"dur": Decimal("0.35"), "proto": "tcp"}}
 
 
@@ -107,7 +108,9 @@ def test_feedback_records_verdict_and_caller(table, b64):
     values = table.update_item.call_args.kwargs["ExpressionAttributeValues"]
     assert values[":v"] == "false_positive"
     assert values[":by"] == "arn:aws:iam::1:user/analyst"
-    assert table.update_item.call_args.kwargs["ConditionExpression"] == "attribute_exists(alert_id)"
+    condition = table.update_item.call_args.kwargs["ConditionExpression"]
+    assert condition.startswith("attribute_exists(alert_id) AND ")
+    assert "feedback_at_ms < :at" in condition  # only a newer verdict replaces the stored one
 
 
 @pytest.mark.parametrize("body", [
@@ -150,7 +153,7 @@ def test_feedback_writes_a_durable_label_record(table, s3):
     assert api.lambda_handler(_event("POST /feedback", body=body), None)["statusCode"] == 200
     put = s3.put_object.call_args.kwargs
     assert put["Bucket"] == "data-bucket"
-    assert put["Key"] == f"labels/xgb-live-v2.1/{AID}.json"
+    assert put["Key"] == f"labels/xgb-live-v2.1/{AID}/1794100000123.json"
     label = json.loads(put["Body"])
     assert label["feedback_verdict"] == "true_positive"
     assert label["features"] == {"dur": 0.35, "proto": "tcp"} and label["attack_score"] == 0.99
@@ -170,4 +173,16 @@ def test_no_label_for_rejected_or_unknown_feedback(table, s3):
         {"Error": {"Code": "ConditionalCheckFailedException", "Message": ""}}, "UpdateItem")
     unknown = json.dumps({"alert_id": AID, "verdict": "true_positive"})
     assert api.lambda_handler(_event("POST /feedback", body=unknown), None)["statusCode"] == 404
+    s3.put_object.assert_not_called()
+
+
+def test_stale_concurrent_verdict_is_a_409_and_writes_no_label(table, s3):
+    """Two overlapping requests: the one stamped earlier must not become the
+    last label, so DynamoDB refuses it and it never reaches S3."""
+    table.update_item.side_effect = ClientError(
+        {"Error": {"Code": "ConditionalCheckFailedException", "Message": ""},
+         "Item": {"alert_id": {"S": AID}}}, "UpdateItem")
+    body = json.dumps({"alert_id": AID, "verdict": "false_positive"})
+    assert api.lambda_handler(_event("POST /feedback", body=body), None)["statusCode"] == 409
+    assert table.update_item.call_args.kwargs["ReturnValuesOnConditionCheckFailure"] == "ALL_OLD"
     s3.put_object.assert_not_called()
