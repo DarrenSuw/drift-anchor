@@ -36,6 +36,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,9 +53,11 @@ from src.ingestion.zeek_parser import build_messages_from_conn_log  # noqa: E402
 from inference.bundle import InferenceBundle  # noqa: E402
 from inference.drift import feature_psi, proportions, psi, site_reference  # noqa: E402
 
-NET = "da-lab"
-SERVER = "da-lab-server"
-CAPTURE = "da-lab-capture"
+# Per-run names, so two runs on one machine never remove each other's containers.
+RUN = uuid.uuid4().hex[:8]
+NET = f"da-lab-{RUN}"
+SERVER = f"da-lab-server-{RUN}"
+CAPTURE = f"da-lab-capture-{RUN}"
 TOOLS_IMAGE = "da-lab-tools:1"
 IMAGES = {"server": "python:3.12-alpine", "base": "alpine:3.23.8", "zeek": "zeek/zeek:9.0.1"}
 PSI_MAJOR = 0.25
@@ -87,9 +90,24 @@ PHASES = {
 }
 
 
-def docker(*args: str, check: bool = True) -> None:
-    subprocess.run(["docker", *args], check=check, text=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+def docker(*args: str, check: bool = True, output: bool = False) -> str:
+    """Run docker; on failure, stop with docker's own explanation."""
+    done = subprocess.run(["docker", *args], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if check and done.returncode != 0:
+        raise SystemExit(f"docker {' '.join(args[:3])} ... failed ({done.returncode}):\n{done.stderr.strip()}")
+    return done.stdout.strip() if output else ""
+
+
+def provenance() -> dict:
+    """Exactly what produced the numbers: image digests and tool versions."""
+    digests = {name: docker("image", "inspect", "--format", "{{index .RepoDigests 0}}", image, output=True)
+               for name, image in IMAGES.items()}
+    tools = docker("run", "--rm", TOOLS_IMAGE, "sh", "-c",
+                   "apk list --installed 2>/dev/null | grep -E '^(curl|nmap|tcpdump)-[0-9]'", output=True)
+    zeek = docker("run", "--rm", IMAGES["zeek"], "zeek", "--version", output=True)
+    python = docker("run", "--rm", IMAGES["server"], "python", "--version", output=True)
+    return {"image_digests": digests, "tools_image_packages": sorted(tools.splitlines()),
+            "zeek": zeek, "server_python": python}
 
 
 def cleanup() -> None:
@@ -180,9 +198,12 @@ def main() -> int:
     out_dir.mkdir(parents=True)
 
     print("building lab tools image (curl, nmap, tcpdump on alpine)...")
-    subprocess.run(["docker", "build", "-q", "-t", TOOLS_IMAGE, "-"], input=TOOLS_DOCKERFILE,
-                   text=True, check=True, stdout=subprocess.DEVNULL)
-    cleanup()
+    for image in IMAGES.values():
+        docker("pull", "-q", image)
+    built = subprocess.run(["docker", "build", "-q", "-t", TOOLS_IMAGE, "-"], input=TOOLS_DOCKERFILE,
+                           text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if built.returncode != 0:
+        raise SystemExit(f"docker build failed:\n{built.stderr.strip()}")
     phases: dict[str, tuple[dict, list[dict], np.ndarray]] = {}
     try:
         docker("network", "create", NET)
@@ -209,6 +230,7 @@ def main() -> int:
         "model_version": bundle.version,
         "threshold": bundle.threshold,
         "images": IMAGES,
+        "provenance": provenance(),
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "phases": results,
         "note": "Lab check on one host pair, not an evaluation; see results/EVALUATION.md.",
