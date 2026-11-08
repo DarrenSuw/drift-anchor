@@ -343,15 +343,24 @@ EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs trai
   fine-tuning and regression checks, not detection-rate or FPR estimates.
   The smoke test posts a signed verdict on one of its alerts each deploy and
   checks the label lands with the features that were sent.
-- **Drift** — daily PSI of every served feature and of the attack score
-  against the training reference stored in the bundle, plus observed precision
+- **Drift** — daily PSI of every served feature and of the attack score,
+  against the **site baseline** once one is built and against the training
+  reference stored in the bundle either way, plus observed precision
   from analyst feedback over a trailing 7-day window, so a verdict recorded
   days after the alert still lands in a report. `MaxFeaturePSI > 0.25` alarms,
   and a separate alarm fires if the job itself errors — a failed run emits no
   PSI, which would otherwise look exactly like "no drift". Test traffic
   (`e2e-*` sensors) is left out and counted separately: it comes from the
   training distribution and is half attacks, so it would pull PSI toward
-  zero and precision toward the test sample. The scorer stores its alerts
+  zero and precision toward the test sample. Why a site baseline: the Zeek
+  lab measured plain benign web traffic at PSI 8.4 against the training
+  reference (20 of 21 features "drifted"), so on a real network that
+  reference alarms on day one and says nothing after. `scripts/site_baseline.py`
+  builds `references/<version>/site.json` from days the operator vouches for,
+  leaving out alerting flows and test traffic; it is deliberately not
+  automatic, because a baseline is a claim that the traffic was normal. The
+  report records which reference it used and keeps the training-reference
+  PSI alongside. The scorer stores its alerts
   for the smoke check but never notifies on them, and keeps them out of the
   `AlertRate` / `FlowsScored` metrics the alarm and dashboard read.
 - **Version guard** — the layer's XGBoost must be ≥ the export version (an
@@ -430,6 +439,7 @@ aws lambda invoke --function-name drift-anchor-drift --payload '{"day":"YYYY-MM-
   --cli-binary-format raw-in-base64-out out.json
 awscurl --service execute-api --region ap-southeast-1 "$(terraform output -raw api_url)alerts"
 python scripts/export_feedback.py         # analyst verdicts -> data/feedback/labels.parquet
+python scripts/site_baseline.py --end YYYY-MM-DD --days 7 --upload   # after a week of trusted traffic
 ```
 
 ---
@@ -459,7 +469,8 @@ drift-anchor/
 +-- infra/
 |   +-- bootstrap/                   # admin stack: state, budget, OIDC roles, boundary
 |   +-- modules/{ingestion,scoring,serving,monitoring}
-+-- scripts/                         # build_layer, release_model, e2e_check, export_feedback
++-- scripts/                         # build_layer, release_model, e2e_check, export_feedback,
+|                                    # site_baseline, zeek_lab
 +-- tests/                           # unit, handler, contract, drift, parity tests
 ```
 

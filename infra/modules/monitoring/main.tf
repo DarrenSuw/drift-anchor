@@ -25,10 +25,12 @@ data "aws_iam_policy_document" "drift" {
     sid       = "ListPredictionLog"
     actions   = ["s3:ListBucket"]
     resources = ["arn:aws:s3:::${var.data_bucket_name}"]
+    # references/: without list access on the prefix, S3 reports a missing
+    # site baseline as AccessDenied rather than NoSuchKey.
     condition {
       test     = "StringLike"
       variable = "s3:prefix"
-      values   = ["predictions/*"]
+      values   = ["predictions/*", "references/*"]
     }
   }
 
@@ -36,6 +38,12 @@ data "aws_iam_policy_document" "drift" {
     sid       = "ReadPredictionLog"
     actions   = ["s3:GetObject"]
     resources = ["arn:aws:s3:::${var.data_bucket_name}/predictions/*"]
+  }
+
+  statement {
+    sid       = "ReadSiteBaseline"
+    actions   = ["s3:GetObject"]
+    resources = ["arn:aws:s3:::${var.data_bucket_name}/references/*"]
   }
 
   statement {
