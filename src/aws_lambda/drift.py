@@ -4,8 +4,15 @@ Drift monitor Lambda — runs once a day (EventBridge Scheduler).
 For one UTC day of the scorer's prediction log
 (s3://DATA_BUCKET/predictions/dt=YYYY-MM-DD/*.jsonl.gz), restricted to the
 serving model version:
-  * PSI of every model feature and of the attack score against the
-    reference distributions shipped in the bundle (train / val splits)
+  * PSI of every model feature and of the attack score against the site
+    baseline, s3://DATA_BUCKET/references/<version>/site.json, when one has
+    been built (scripts/site_baseline.py), and always against the training
+    reference shipped in the bundle. The site baseline is primary: any
+    network differs from the 2015 training testbed on nearly every feature
+    (scripts/zeek_lab.py measured 20 of 21 features over 0.25 on plain
+    benign web traffic), so only PSI against the site's own traffic says
+    whether *this* site changed. Without a baseline the report says so and
+    falls back to the training reference.
   * alert rate vs the rate the threshold was chosen for
   * analyst feedback for that day's alerts (true/false positive verdicts
     from POST /feedback) -> observed precision
@@ -29,6 +36,7 @@ from typing import Any
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 from contracts import is_synthetic_sensor
 from inference.drift import feature_psi, proportions, psi
@@ -53,6 +61,21 @@ PSI_MAJOR = 0.25
 
 s3 = boto3.client("s3")
 ddb = boto3.resource("dynamodb")
+
+
+def site_reference_key(version: str) -> str:
+    return f"references/{version}/site.json"
+
+
+def load_site_reference(version: str) -> dict | None:
+    """The site baseline for this release, or None if none has been built."""
+    try:
+        obj = s3.get_object(Bucket=DATA_BUCKET, Key=site_reference_key(version))
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            return None
+        raise
+    return json.loads(obj["Body"].read())
 
 
 def load_spec() -> dict:
@@ -133,35 +156,48 @@ def feedback_summary(day: str, version: str, lookback_days: int | None = None) -
             "observed_precision": counts["true_positive"] / reviewed if reviewed else None}
 
 
-def build_report(day: str, spec: dict, rows: list[dict], feedback: dict) -> dict:
-    reference = spec.get("reference", {})
+def psi_against(reference: dict, rows: list[dict]) -> dict:
+    columns = {name: [r["features"].get(name) for r in rows]
+               for name in reference.get("features", {})}
+    columns = {k: v for k, v in columns.items() if all(x is not None for x in v)}
+    per_feature = feature_psi(reference, columns)
+    score_ref = reference["attack_score"]
+    return {
+        "attack_score_psi": psi(score_ref["proportions"],
+                                proportions(score_ref, [r["attack_score"] for r in rows])),
+        "feature_psi": dict(sorted(per_feature.items(), key=lambda kv: -kv[1])),
+        "max_feature_psi": max(per_feature.values(), default=0.0),
+        "drifted_features": [f for f, v in per_feature.items() if v > PSI_MAJOR],
+    }
+
+
+def build_report(day: str, spec: dict, rows: list[dict], feedback: dict,
+                 site: dict | None = None) -> dict:
     report: dict[str, Any] = {
         "day": day,
         "model_version": spec["version"],
         "rows": len(rows),
         "feedback": feedback,
         "psi_major_threshold": PSI_MAJOR,
+        # Which reference the top-level PSI fields (and the alarm metric) use.
+        "reference": "site" if site else "training",
+        "site_reference": ({k: site.get(k) for k in ("source", "created_at", "days", "rows")}
+                           if site else None),
     }
     if len(rows) < MIN_ROWS:
         report["status"] = "insufficient_data"
         return report
 
-    columns = {name: [r["features"].get(name) for r in rows]
-               for name in reference.get("features", {})}
-    columns = {k: v for k, v in columns.items() if all(x is not None for x in v)}
-    per_feature = feature_psi(reference, columns)
-    scores = [r["attack_score"] for r in rows]
-    score_ref = reference["attack_score"]
-
+    vs_training = psi_against(spec.get("reference", {}), rows)
+    primary = psi_against(site, rows) if site else vs_training
     report.update({
         "status": "ok",
-        "attack_score_psi": psi(score_ref["proportions"], proportions(score_ref, scores)),
-        "feature_psi": dict(sorted(per_feature.items(), key=lambda kv: -kv[1])),
-        "max_feature_psi": max(per_feature.values(), default=0.0),
-        "drifted_features": [f for f, v in per_feature.items() if v > PSI_MAJOR],
+        **primary,
         "alert_rate": sum(1 for r in rows if r.get("alert")) / len(rows),
         "decision": {k: spec.get("decision", {}).get(k) for k in ("threshold", "target_fpr")},
     })
+    if site:
+        report["vs_training_reference"] = vs_training
     return report
 
 
@@ -189,7 +225,8 @@ def lambda_handler(event: dict, context: Any) -> dict:
     datetime.strptime(day, "%Y-%m-%d")  # reject malformed overrides
     spec = load_spec()
     rows, synthetic = read_predictions(day, spec["version"])
-    report = build_report(day, spec, rows, feedback_summary(day, spec["version"]))
+    site = load_site_reference(spec["version"])
+    report = build_report(day, spec, rows, feedback_summary(day, spec["version"]), site)
     report["synthetic_rows_excluded"] = synthetic
     s3.put_object(
         Bucket=DATA_BUCKET,
@@ -204,5 +241,5 @@ def lambda_handler(event: dict, context: Any) -> dict:
         })
     logger.info("Drift %s %s: %s rows, status %s", day, spec["version"], len(rows), report["status"])
     return {k: report.get(k) for k in ("day", "model_version", "rows", "synthetic_rows_excluded",
-                                       "status", "max_feature_psi", "attack_score_psi",
+                                       "status", "reference", "max_feature_psi", "attack_score_psi",
                                        "drifted_features")}

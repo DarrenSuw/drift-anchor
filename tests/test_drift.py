@@ -69,6 +69,8 @@ def test_handler_reads_day_writes_report_and_metrics(monkeypatch, capsys):
     s3.get_paginator.return_value.paginate.return_value = [{"Contents": [{"Key": "predictions/dt=2026-11-07/a.jsonl.gz"}]}]
 
     def get_object(Bucket, Key):
+        if Key.startswith("references/"):
+            raise _no_such_key()
         data = json.dumps(_spec()).encode() if Key.endswith("bundle.json") else body
         return {"Body": io.BytesIO(data)}
     s3.get_object.side_effect = get_object
@@ -86,6 +88,7 @@ def test_handler_reads_day_writes_report_and_metrics(monkeypatch, capsys):
 
     out = drift.lambda_handler({"day": "2026-11-07"}, None)
     assert out["rows"] == 500 and out["status"] == "ok"
+    assert out["reference"] == "training"  # no site baseline built yet
     put = s3.put_object.call_args.kwargs
     assert put["Key"] == "reports/drift/dt=2026-11-07/v-test.json"
     report = json.loads(put["Body"])
@@ -171,3 +174,60 @@ def test_feedback_summary_covers_a_trailing_window(monkeypatch):
     assert out["alerts"] == 2 and out["reviewed"] == 1
     assert out["observed_precision"] == 1.0
     assert out["window_start"] == "2026-11-05" and out["window_end"] == "2026-11-07"
+
+
+def _no_such_key():
+    from botocore.exceptions import ClientError
+    return ClientError({"Error": {"Code": "NoSuchKey", "Message": ""}}, "GetObject")
+
+
+def _site(dur_center):
+    """A site baseline whose dur sits around dur_center (training: uniform 0..1)."""
+    rng = np.random.default_rng(3)
+    return {"source": "site baseline (2000 flows)", "created_at": "2026-11-08T00:00:00+00:00",
+            "days": ["2026-11-01"], "rows": 2000,
+            "features": {"dur": numeric_reference(rng.normal(dur_center, 0.05, 2000)),
+                         "proto": categorical_reference(["tcp"] * 9 + ["udp"])},
+            "attack_score": {"type": "numeric", "edges": [0.5], "proportions": [0.5, 0.5]}}
+
+
+def test_site_baseline_is_primary_and_training_psi_is_kept():
+    """A site whose normal traffic differs from training drifts against the
+    training reference every day; against its own baseline it does not."""
+    rng = np.random.default_rng(4)
+    rows = [{"model_version": "v-test", "attack_score": 0.1, "alert": False,
+             "features": {"dur": float(d), "proto": "tcp" if i % 10 else "udp"}}
+            for i, d in enumerate(rng.normal(2.0, 0.05, 2000))]
+    report = drift.build_report("2026-11-07", _spec(), rows, {}, _site(2.0))
+    assert report["reference"] == "site" and report["site_reference"]["rows"] == 2000
+    assert report["drifted_features"] == [] and report["max_feature_psi"] < 0.1
+    assert report["vs_training_reference"]["drifted_features"] == ["dur"]
+
+
+def test_without_a_site_baseline_the_training_reference_is_used():
+    report = drift.build_report("2026-11-07", _spec(), _rows(2000, dur_shift=0.8), {})
+    assert report["reference"] == "training" and report["site_reference"] is None
+    assert "vs_training_reference" not in report
+
+
+def test_load_site_reference(monkeypatch):
+    s3 = MagicMock()
+    monkeypatch.setattr(drift, "s3", s3)
+    monkeypatch.setattr(drift, "DATA_BUCKET", "data")
+    s3.get_object.side_effect = _no_such_key()
+    assert drift.load_site_reference("v-test") is None
+    s3.get_object.side_effect = None
+    s3.get_object.return_value = {"Body": io.BytesIO(json.dumps(_site(2.0)).encode())}
+    assert drift.load_site_reference("v-test")["rows"] == 2000
+    assert s3.get_object.call_args.kwargs["Key"] == "references/v-test/site.json"
+
+
+def test_load_site_reference_does_not_hide_access_errors(monkeypatch):
+    """AccessDenied must fail the run (and the drift-job alarm), not read as
+    'no baseline' and silently fall back to the training reference."""
+    from botocore.exceptions import ClientError
+    s3 = MagicMock()
+    s3.get_object.side_effect = ClientError({"Error": {"Code": "AccessDenied", "Message": ""}}, "GetObject")
+    monkeypatch.setattr(drift, "s3", s3)
+    with pytest.raises(ClientError):
+        drift.load_site_reference("v-test")
