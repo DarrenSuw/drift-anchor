@@ -129,3 +129,14 @@ def test_upload_needs_named_sensors(monkeypatch):
     monkeypatch.setattr(st.sys, "argv", ["sensor_thresholds.py", "--end", "2026-11-14", "--upload"])
     with pytest.raises(SystemExit, match="--sensors"):
         st.main()
+
+
+def test_kept_thresholds_keep_their_own_history():
+    """Review regression: after updating b, a's entry still says which days
+    and settings produced it, though the file's top level is b's run."""
+    old = st.build_thresholds({"a": _scores(2000, 1.0)}, 0.9, "v", ["2026-11-01"], allow_lower=True)
+    new = st.build_thresholds({"b": _scores(2000, 1.0)}, 0.9, "v", ["2026-11-14"])
+    merged, _ = st.merge_with_existing(new, old)
+    assert merged["days"] == ["2026-11-14"]
+    assert merged["sensors"]["a"]["days"] == ["2026-11-01"] and merged["sensors"]["a"]["allow_lower"] is True
+    assert merged["sensors"]["b"]["days"] == ["2026-11-14"] and merged["sensors"]["b"]["target_fpr"] == 0.01
