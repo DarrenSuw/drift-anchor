@@ -1,7 +1,7 @@
 # ─── Operations dashboard ────────────────────────────────────────────────────
 # One page answering "is it working, and is it still the model we validated?"
 # Inside the always-free tier: 3 dashboards of up to 50 metrics; this one
-# shows about 17 and creates no custom metrics of its own. Lines are drawn at
+# shows about 18 and creates no custom metrics of its own. Lines are drawn at
 # the alarm thresholds so a chart reads the same way the alarms do.
 
 locals {
@@ -15,19 +15,21 @@ locals {
         markdown = join("", [
           "## Drift-Anchor — serving `${var.model_version}`\n",
           "Traffic, decisions and pipeline health (5-minute) on top; drift against the ",
-          "training reference (daily) below. Smoke-test traffic is scored like any other, ",
-          "so a deploy shows up as a short burst; the drift job excludes it.",
+          "training reference (daily) below. Smoke-test traffic (`e2e-` sensors) is scored ",
+          "like any other but counted only as synthetic flows: it never pages anyone and ",
+          "never moves the real-traffic metrics, the alert-rate alarm or drift.",
         ])
       }
     },
     {
       type = "metric", x = 0, y = 2, width = 8, height = 6
       properties = {
-        title  = "Flows scored and alerts written"
+        title  = "Flows scored and alerts written (real traffic) vs smoke tests"
         region = var.aws_region, view = "timeSeries", stat = "Sum", period = 300
         metrics = [
           concat([local.ns, "FlowsScored"], local.dim),
           concat([local.ns, "AlertsWritten"], local.dim),
+          concat([local.ns, "SyntheticFlows"], local.dim),
         ]
       }
     },
