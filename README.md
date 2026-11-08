@@ -133,18 +133,20 @@ blind spot.
 
 ## Real Zeek, real packets: lab check
 
-`python scripts/zeek_lab.py` (Docker; pinned official `python`, `alpine` and
+`python scripts/zeek_lab.py` (Docker; official `python`, `alpine` and
 `zeek/zeek:9.0.1` images) captures traffic to a web server on a private
 network, runs **real Zeek** on the pcaps, and feeds `conn.log` through the
 sensor's own parser and extractor into the served release
 (`results/zeek_lab.json`). Each phase is its own capture, so labels are known
 by construction: two independent benign windows (a browsing-like mix of
-pages, a 2 MB download and 404s) and an nmap SYN scan of ports 1-1024.
+pages, a 2 MB download and 404s) and an nmap SYN scan of ports 1-1024. The
+report records the image digests and tool versions that produced it, and
+each run uses its own container and network names.
 
 | Phase | Flows | Alerts | Max PSI vs training reference | Max PSI vs site baseline |
 |---|--:|--:|--:|--:|
-| benign (2nd window) | 143 | 0 | 8.4 (20/21 features > 0.25) | 0.64 (3/21) |
-| nmap SYN scan | 1,032 | **0** | 13.0 (20/21) | **16.6** (19/21) |
+| benign (2nd window) | 145 | 0 | 8.4 (20/21 features > 0.25) | 0.28 (2/21) |
+| nmap SYN scan | 1,032 | **0** | 12.6 (20/21 features > 0.25) | **16.48** (19/21) |
 
 Two findings, both kept rather than tuned away:
 
@@ -160,10 +162,11 @@ Two findings, both kept rather than tuned away:
   new network.** Any network is far from the 2015 testbed on nearly every
   feature, so the benign window alone drifts 20 of 21 features. Against a
   baseline built from the site's own earlier benign traffic
-  (`inference.drift.site_reference`), benign stays low and the scan is
-  25x higher. The residual benign PSI is mostly the small-sample noise of
-  a 143-flow window (PSI's sampling bias scales with (bins-1)(1/n+1/m)); at
-  daily production volume it is far smaller.
+  (`inference.drift.site_reference`), benign stays near the 0.25 line and
+  the scan is far above it. The residual benign PSI is mostly the
+  small-sample noise of a ~145-flow window (PSI's sampling bias scales
+  with (bins-1)(1/n+1/m); two runs gave 0.64 and 0.28); at daily
+  production volume it is far smaller.
 
 ## v1 Ablation Findings (argmax decision, kept for history)
 
