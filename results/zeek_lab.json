@@ -27,9 +27,42 @@
     "zeek": "zeek version 9.0.1",
     "server_python": "Python 3.12.16"
   },
-  "generated_at": "2026-11-08T04:27:48+00:00",
+  "generated_at": "2026-11-08T04:38:33+00:00",
   "phases": {
     "baseline": {
+      "flows": 144,
+      "alerts": 0,
+      "alert_rate": 0.0,
+      "predicted_type_of_alerts": {},
+      "attack_score_quantiles": {
+        "p5": 0.0,
+        "p25": 0.0001,
+        "p50": 0.0002,
+        "p75": 0.0009,
+        "p95": 0.0096,
+        "p100": 0.0241
+      },
+      "argus_state_mix": {
+        "FIN": 119,
+        "CON": 25
+      },
+      "scan_detections": [],
+      "drift_vs_training_reference": {
+        "max_feature_psi": 8.428,
+        "features_over_0.25": 20,
+        "features_scored": 21,
+        "top_features": {
+          "sload": 8.428,
+          "dinpkt": 7.508,
+          "sinpkt": 7.173,
+          "dload": 7.039,
+          "dur": 6.768,
+          "smean": 5.763
+        },
+        "attack_score_psi": 4.574
+      }
+    },
+    "benign": {
       "flows": 146,
       "alerts": 0,
       "alert_rate": 0.0,
@@ -38,13 +71,13 @@
         "p5": 0.0,
         "p25": 0.0001,
         "p50": 0.0001,
-        "p75": 0.0003,
-        "p95": 0.0077,
-        "p100": 0.1988
+        "p75": 0.0005,
+        "p95": 0.0079,
+        "p100": 0.1409
       },
       "argus_state_mix": {
-        "FIN": 131,
-        "CON": 15
+        "FIN": 125,
+        "CON": 21
       },
       "scan_detections": [],
       "drift_vs_training_reference": {
@@ -55,58 +88,25 @@
           "sload": 8.428,
           "service": 8.109,
           "dinpkt": 7.971,
-          "sinpkt": 6.997,
-          "dload": 6.967,
-          "dur": 6.928
+          "sinpkt": 7.144,
+          "dload": 7.005,
+          "dur": 6.827
         },
-        "attack_score_psi": 4.521
-      }
-    },
-    "benign": {
-      "flows": 140,
-      "alerts": 0,
-      "alert_rate": 0.0,
-      "predicted_type_of_alerts": {},
-      "attack_score_quantiles": {
-        "p5": 0.0,
-        "p25": 0.0001,
-        "p50": 0.0001,
-        "p75": 0.0003,
-        "p95": 0.0064,
-        "p100": 0.0178
-      },
-      "argus_state_mix": {
-        "FIN": 110,
-        "CON": 30
-      },
-      "scan_detections": [],
-      "drift_vs_training_reference": {
-        "max_feature_psi": 8.428,
-        "features_over_0.25": 20,
-        "features_scored": 21,
-        "top_features": {
-          "sload": 8.428,
-          "service": 8.109,
-          "dinpkt": 7.971,
-          "sinpkt": 7.006,
-          "dload": 6.976,
-          "dur": 6.702
-        },
-        "attack_score_psi": 4.574
+        "attack_score_psi": 4.524
       },
       "drift_vs_site_baseline": {
-        "max_feature_psi": 0.265,
-        "features_over_0.25": 1,
+        "max_feature_psi": 0.195,
+        "features_over_0.25": 0,
         "features_scored": 21,
         "top_features": {
-          "dur": 0.265,
-          "dload": 0.222,
-          "sinpkt": 0.194,
-          "dinpkt": 0.192,
-          "sload": 0.177,
-          "dmean": 0.135
+          "sload": 0.195,
+          "sinpkt": 0.149,
+          "dur": 0.145,
+          "dbytes": 0.132,
+          "dmean": 0.129,
+          "ct_srv_src": 0.117
         },
-        "attack_score_psi": 0.067
+        "attack_score_psi": 0.029
       }
     },
     "scan": {
@@ -120,51 +120,52 @@
         "p50": 0.0025,
         "p75": 0.0025,
         "p95": 0.0051,
-        "p100": 0.1533
+        "p100": 0.1462
       },
       "argus_state_mix": {
-        "RST": 1027,
-        "FIN": 5
+        "RST": 1028,
+        "FIN": 4
       },
       "scan_detections": [
         {
           "src_ip": "172.18.0.3",
-          "first_contacts": 6,
-          "failed_first_contacts": 5,
+          "first_contacts": 4,
+          "failed_first_contacts": 4,
           "log_likelihood_ratio": 5.5452
         }
       ],
+      "tool_evidence": "Nmap done: 1 IP address (1 host up) scanned in 0.73 seconds",
       "drift_vs_training_reference": {
-        "max_feature_psi": 13.001,
+        "max_feature_psi": 13.178,
         "features_over_0.25": 20,
         "features_scored": 21,
         "top_features": {
-          "state": 13.001,
+          "state": 13.178,
           "spkts": 11.687,
-          "dur": 7.481,
+          "sload": 7.544,
+          "dur": 7.405,
           "smean": 7.387,
-          "sload": 7.386,
           "sbytes": 7.319
         },
-        "attack_score_psi": 4.463
+        "attack_score_psi": 4.479
       },
       "drift_vs_site_baseline": {
-        "max_feature_psi": 16.509,
+        "max_feature_psi": 14.875,
         "features_over_0.25": 19,
         "features_scored": 21,
         "top_features": {
-          "spkts": 16.509,
-          "state": 14.531,
-          "dbytes": 14.398,
-          "dpkts": 14.366,
-          "dmean": 14.363,
-          "service": 13.952
+          "state": 14.875,
+          "dbytes": 14.861,
+          "dmean": 14.791,
+          "dpkts": 14.587,
+          "spkts": 12.335,
+          "service": 9.671
         },
-        "attack_score_psi": 0.082
+        "attack_score_psi": 0.058
       }
     },
     "web_scan": {
-      "flows": 2258,
+      "flows": 2278,
       "alerts": 0,
       "alert_rate": 0.0,
       "predicted_type_of_alerts": {},
@@ -174,45 +175,95 @@
         "p50": 0.0001,
         "p75": 0.0001,
         "p95": 0.0001,
-        "p100": 0.5936
+        "p100": 0.6107
       },
       "argus_state_mix": {
-        "FIN": 2243,
-        "CON": 12,
-        "REQ": 3
+        "FIN": 2264,
+        "CON": 13,
+        "REQ": 1
       },
       "scan_detections": [],
+      "tool_evidence": "+ 7377 requests: 4 error(s) and 6 item(s) reported on remote host",
       "drift_vs_training_reference": {
-        "max_feature_psi": 8.242,
+        "max_feature_psi": 8.25,
         "features_over_0.25": 20,
         "features_scored": 21,
         "top_features": {
-          "ct_src_dport_ltm": 8.242,
-          "sload": 8.008,
-          "ct_dst_ltm": 7.628,
-          "dur": 7.588,
-          "ct_dst_src_ltm": 7.431,
-          "dinpkt": 7.224
+          "ct_src_dport_ltm": 8.25,
+          "sload": 8.01,
+          "ct_dst_ltm": 7.636,
+          "dur": 7.59,
+          "ct_dst_src_ltm": 7.439,
+          "dinpkt": 7.197
         },
-        "attack_score_psi": 4.537
+        "attack_score_psi": 4.515
       },
       "drift_vs_site_baseline": {
-        "max_feature_psi": 7.754,
+        "max_feature_psi": 8.021,
         "features_over_0.25": 18,
         "features_scored": 21,
         "top_features": {
-          "smean": 7.754,
-          "dload": 4.713,
-          "dbytes": 4.669,
-          "dmean": 4.483,
-          "sbytes": 3.626,
-          "spkts": 3.516
+          "smean": 8.021,
+          "dbytes": 5.288,
+          "sbytes": 4.748,
+          "dmean": 4.581,
+          "spkts": 4.413,
+          "dload": 4.376
         },
-        "attack_score_psi": 0.068
+        "attack_score_psi": 0.002
       }
     },
     "http_flood": {
-      "flows": 1284,
+      "flows": 1280,
+      "alerts": 0,
+      "alert_rate": 0.0,
+      "predicted_type_of_alerts": {},
+      "attack_score_quantiles": {
+        "p5": 0.0,
+        "p25": 0.0,
+        "p50": 0.0001,
+        "p75": 0.0001,
+        "p95": 0.0013,
+        "p100": 0.3981
+      },
+      "argus_state_mix": {
+        "FIN": 1237,
+        "REQ": 29,
+        "CON": 14
+      },
+      "scan_detections": [],
+      "tool_evidence": "Complete requests:      2000",
+      "drift_vs_training_reference": {
+        "max_feature_psi": 7.736,
+        "features_over_0.25": 20,
+        "features_scored": 21,
+        "top_features": {
+          "ct_src_dport_ltm": 7.736,
+          "sbytes": 7.286,
+          "ct_dst_ltm": 7.102,
+          "ct_dst_src_ltm": 6.91,
+          "ct_src_ltm": 6.636,
+          "dbytes": 6.511
+        },
+        "attack_score_psi": 4.416
+      },
+      "drift_vs_site_baseline": {
+        "max_feature_psi": 9.003,
+        "features_over_0.25": 18,
+        "features_scored": 21,
+        "top_features": {
+          "sbytes": 9.003,
+          "spkts": 8.968,
+          "dbytes": 8.735,
+          "sload": 7.68,
+          "smean": 7.548,
+          "sinpkt": 7.329
+        },
+        "attack_score_psi": 0.027
+      }
+    },
+    "ssh_bruteforce": {
+      "flows": 27,
       "alerts": 0,
       "alert_rate": 0.0,
       "predicted_type_of_alerts": {},
@@ -220,89 +271,42 @@
         "p5": 0.0,
         "p25": 0.0001,
         "p50": 0.0001,
-        "p75": 0.0001,
-        "p95": 0.0006,
-        "p100": 0.0245
+        "p75": 0.0003,
+        "p95": 0.0028,
+        "p100": 0.2552
       },
       "argus_state_mix": {
-        "FIN": 1264,
-        "CON": 20
+        "FIN": 27
       },
       "scan_detections": [],
+      "tool_evidence": "1 of 1 target completed, 0 valid password found",
       "drift_vs_training_reference": {
-        "max_feature_psi": 7.738,
+        "max_feature_psi": 12.441,
         "features_over_0.25": 20,
         "features_scored": 21,
         "top_features": {
-          "ct_src_dport_ltm": 7.738,
-          "dmean": 7.414,
-          "ct_dst_ltm": 7.105,
-          "dbytes": 7.034,
-          "ct_dst_src_ltm": 6.913,
-          "dpkts": 6.671
+          "service": 12.441,
+          "dbytes": 8.464,
+          "dinpkt": 8.41,
+          "dmean": 8.397,
+          "smean": 8.307,
+          "dur": 8.287
         },
-        "attack_score_psi": 4.574
+        "attack_score_psi": 4.51
       },
       "drift_vs_site_baseline": {
-        "max_feature_psi": 8.59,
-        "features_over_0.25": 17,
-        "features_scored": 21,
-        "top_features": {
-          "sbytes": 8.59,
-          "dbytes": 8.439,
-          "sload": 7.715,
-          "sinpkt": 7.714,
-          "smean": 7.438,
-          "dinpkt": 6.903
-        },
-        "attack_score_psi": 0.067
-      }
-    },
-    "ssh_bruteforce": {
-      "flows": 25,
-      "alerts": 0,
-      "alert_rate": 0.0,
-      "predicted_type_of_alerts": {},
-      "attack_score_quantiles": {
-        "p5": 0.0,
-        "p25": 0.0,
-        "p50": 0.0,
-        "p75": 0.0001,
-        "p95": 0.0008,
-        "p100": 0.0829
-      },
-      "argus_state_mix": {
-        "RST": 18,
-        "FIN": 7
-      },
-      "scan_detections": [],
-      "drift_vs_training_reference": {
-        "max_feature_psi": 7.463,
-        "features_over_0.25": 20,
-        "features_scored": 21,
-        "top_features": {
-          "state": 7.463,
-          "dmean": 7.034,
-          "dbytes": 6.731,
-          "smean": 6.307,
-          "sbytes": 6.242,
-          "sload": 6.136
-        },
-        "attack_score_psi": 4.523
-      },
-      "drift_vs_site_baseline": {
-        "max_feature_psi": 18.419,
+        "max_feature_psi": 18.377,
         "features_over_0.25": 19,
         "features_scored": 21,
         "top_features": {
-          "service": 18.419,
-          "spkts": 13.763,
-          "smean": 13.149,
-          "dbytes": 12.567,
-          "dmean": 12.386,
-          "dpkts": 9.666
+          "service": 18.377,
+          "dpkts": 10.104,
+          "smean": 8.641,
+          "dload": 8.205,
+          "sload": 8.204,
+          "dur": 8.204
         },
-        "attack_score_psi": 0.307
+        "attack_score_psi": 0.22
       }
     }
   },

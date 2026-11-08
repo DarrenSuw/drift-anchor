@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import secrets
 import shutil
 import subprocess
@@ -77,8 +78,13 @@ TOOL_PACKAGES = ("curl", "nmap", "nmap-scripts", "tcpdump", "hydra", "nikto", "a
 TOOLS_DOCKERFILE = f"""FROM {IMAGES['base']}
 RUN apk add --no-cache {' '.join(TOOL_PACKAGES)}
 """
+# PerSourcePenalties (OpenSSH >= 9.8, on by default) starts refusing a source
+# after repeated failed logins. That is a defence working, but it cut hydra
+# off a third of the way through its list, so the capture held a fraction of
+# a brute force. Off here, so the phase is the attack the report says it is.
 SERVER_DOCKERFILE = f"""FROM {IMAGES['server']}
-RUN apk add --no-cache openssh-server && ssh-keygen -A && adduser -D lab
+RUN apk add --no-cache openssh-server && ssh-keygen -A && adduser -D lab \\
+ && echo "PerSourcePenalties no" >> /etc/ssh/sshd_config
 """
 
 SERVER_SETUP = (
@@ -151,7 +157,32 @@ def cleanup() -> None:
     docker("network", "rm", NET, check=False)
 
 
-def capture_phase(name: str, command: str, out_dir: Path) -> Path:
+# A phase only counts if its tool says the attack actually ran: a tool can
+# connect and then give up, and a non-empty capture would still look like an
+# attack. The matching line is kept in the report as evidence.
+EVIDENCE = {
+    "scan": r"Nmap done: 1 IP address \(1 host up\)",
+    "web_scan": r"\d+ requests?: \d+ error",
+    "http_flood": r"Complete requests:\s+\d+",
+    # "0 of 1 target completed" means hydra gave up: not a finished attack.
+    "ssh_bruteforce": r"1 of 1 target (successfully )?completed, \d+ valid passwords? found",
+}
+
+
+def tool_evidence(phase: str, output: str) -> str | None:
+    pattern = EVIDENCE.get(phase)
+    if pattern is None:
+        return None
+    match = re.search(pattern, output)
+    if not match:
+        tail = "\n".join(output.strip().splitlines()[-15:])
+        raise SystemExit(f"phase {phase}: the tool did not report a completed attack; last output:\n{tail}")
+    line_start = output.rfind("\n", 0, match.start()) + 1
+    line_end = output.find("\n", match.end())
+    return output[line_start:line_end if line_end >= 0 else None].strip()
+
+
+def capture_phase(name: str, command: str, out_dir: Path) -> tuple[Path, str]:
     """Run one client phase while tcpdump records the server's interface."""
     docker("run", "-d", "--name", CAPTURE, "--network", f"container:{SERVER}",
            "--cap-add", "NET_RAW", "--cap-add", "NET_ADMIN",
@@ -159,11 +190,12 @@ def capture_phase(name: str, command: str, out_dir: Path) -> Path:
            "tcpdump", "-i", "eth0", "-U", "-w", f"/out/{name}.pcap",
            "not arp and not port 53")
     time.sleep(2)  # let tcpdump attach before the first packet
-    docker("run", "--rm", "--network", NET, TOOLS_IMAGE, "sh", "-c", command)
+    output = docker("run", "--rm", "--network", NET, TOOLS_IMAGE, "sh", "-c", f"{{ {command}; }} 2>&1",
+                    output=True)
     time.sleep(2)  # let the last FIN/RST land
     docker("stop", "-t", "5", CAPTURE)  # SIGTERM: tcpdump flushes and closes the file
     docker("rm", CAPTURE)
-    return out_dir / f"{name}.pcap"
+    return out_dir / f"{name}.pcap", output
 
 
 def zeek_conn_log(pcap: Path) -> Path:
@@ -250,7 +282,11 @@ def main() -> int:
         time.sleep(3)
         for phase, command in PHASES.items():
             print(f"phase {phase}: capturing...")
-            phases[phase] = score_phase(zeek_conn_log(capture_phase(phase, command, out_dir)), phase, bundle)
+            pcap, output = capture_phase(phase, command, out_dir)
+            evidence = tool_evidence(phase, output)
+            phases[phase] = score_phase(zeek_conn_log(pcap), phase, bundle)
+            if evidence:
+                phases[phase][0]["tool_evidence"] = evidence
     finally:
         cleanup()
 
