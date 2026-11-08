@@ -9,6 +9,11 @@ Flow per invocation (one SQS batch):
      (chosen on validation data for a target benign FPR): compute per-flow
      TreeSHAP contributions, write an idempotent alert (alert_id derived from
      flow_id + model version, conditional put), then notify SNS.
+     A message may also carry `detections` from stateful sensor-side
+     detectors (src/ingestion/scan_detector.py: per-source port-scan test).
+     Each becomes its own alert, tagged with its detector and carrying its
+     evidence instead of a model score explanation: the model cannot see a
+     scan in one flow, and the training data barely contains one.
   4. Append every prediction (with raw features) to S3 as gzip JSONL for
      drift analysis / retraining (Athena-queryable, partitioned by day).
   5. Emit CloudWatch metrics via Embedded Metric Format (stdout JSON).
@@ -135,11 +140,49 @@ def build_alert(message: dict, bundle: InferenceBundle, proba: np.ndarray,
         "class_probabilities": {c: float(p) for c, p in zip(bundle.class_names, proba)},
         "top_features": bundle.top_contributions(contrib_row, k=TOP_K),
         "explanation_type": "treeshap_per_flow",
+        "detector": "model",
         # Raw features, so an analyst verdict on this alert is a complete
         # training example on its own (see the API's label record).
         "features": message["features"],
         "model_version": bundle.version,
         "alert_threshold": bundle.threshold,
+        "status": "open",
+        "created_at_ms": int(now * 1000),
+        "expires_at": int(now) + ALERT_TTL_DAYS * 86400,
+    }
+
+
+DETECTOR_CLASS = {"trw_scan": "Reconnaissance"}
+
+
+def build_detection_alert(message: dict, bundle: InferenceBundle, detection: dict, score: float) -> dict:
+    """An alert raised by a sensor-side detector rather than the model."""
+    now = time.time()
+    detector = detection["detector"]
+    return {
+        # Keyed by detector too: the model may alert on the same flow.
+        "alert_id": alert_id_for(f"{message['flow_id']}|{detector}", bundle.version),
+        "flow_id": message["flow_id"],
+        "sensor_id": message["sensor_id"],
+        "day": _utc_day(message["ts"]),
+        "ts_ms": int(message["ts"] * 1000),
+        "src_ip": message.get("src_ip"),
+        "src_port": message.get("src_port"),
+        "dst_ip": message.get("dst_ip"),
+        "dst_port": message.get("dst_port"),
+        "proto": message.get("proto"),
+        "detector": detector,
+        "predicted_class": DETECTOR_CLASS.get(detector, "Unknown"),
+        # No calibrated probability: the detector's error rates are its
+        # alpha/beta parameters, recorded in the evidence.
+        "confidence": None,
+        "attack_score": float(score),  # what the model made of the same flow
+        "top_features": [],
+        "explanation_type": "sequential_hypothesis_test",
+        "evidence": detection,
+        "features": message["features"],
+        "model_version": bundle.version,
+        "alert_threshold": None,
         "status": "open",
         "created_at_ms": int(now * 1000),
         "expires_at": int(now) + ALERT_TTL_DAYS * 86400,
@@ -163,6 +206,23 @@ def put_alert(alert: dict) -> bool:
 def notify(alert: dict) -> bool:
     if not SNS_TOPIC_ARN:
         return False
+    if alert.get("detector", "model") != "model":
+        ev = alert.get("evidence") or {}
+        sns.publish(
+            TopicArn=SNS_TOPIC_ARN,
+            Subject=f"Drift-Anchor: {alert['predicted_class']} from {ev.get('src_ip')} ({alert['detector']})"[:100],
+            Message=(
+                f"Detector: {alert['detector']} (sequential test, params {ev.get('params')})\n"
+                f"Source {ev.get('src_ip')}: {ev.get('failed_first_contacts')} of "
+                f"{ev.get('first_contacts')} first contacts failed; log LR "
+                f"{ev.get('log_likelihood_ratio')} >= {ev.get('threshold')}\n"
+                f"Triggering flow: {alert['src_ip']}:{alert['src_port']} -> "
+                f"{alert['dst_ip']}:{alert['dst_port']} {alert['proto']}  ({alert['flow_id']})\n"
+                f"Model score for that flow: {alert['attack_score']:.4f} (model {alert['model_version']})\n"
+                f"Alert id: {alert['alert_id']}\n"
+            ),
+        )
+        return True
     top = ", ".join(f"{f['feature']} ({f['shap']:+.2f})" for f in alert["top_features"])
     sns.publish(
         TopicArn=SNS_TOPIC_ARN,
@@ -233,6 +293,27 @@ def lambda_handler(event: dict, context: Any) -> dict:
 
     alerts_written = duplicates = notify_failures = 0
     synthetic = 0
+
+    def persist(alert: dict, message_id: str, is_test: bool) -> None:
+        nonlocal alerts_written, duplicates, notify_failures
+        try:
+            if not put_alert(alert):
+                duplicates += not is_test
+                return
+        except Exception:
+            logger.exception("Alert write failed for %s", alert["flow_id"])
+            if message_id not in failures:
+                failures.append(message_id)  # retry this record
+            return
+        if is_test:
+            return  # stored for the smoke check; nobody is paged
+        alerts_written += 1
+        try:
+            notify(alert)
+        except Exception:
+            # Alert is persisted; notification is best effort.
+            logger.exception("SNS publish failed for alert %s", alert["alert_id"])
+            notify_failures += 1
     predictions: list[dict] = []
 
     if scored:
@@ -247,6 +328,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
         for i, (message_id, message) in enumerate(scored):
             is_test = is_synthetic_sensor(message["sensor_id"])
             synthetic += is_test
+            detections = message.get("detections") or []
             predictions.append({
                 "flow_id": message["flow_id"],
                 "sensor_id": message["sensor_id"],
@@ -257,27 +339,14 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 "attack_type": bundle.class_names[kind[i]],
                 "probabilities": [round(float(p), 6) for p in proba[i]],
                 "features": message["features"],
+                **({"detections": [d["detector"] for d in detections]} if detections else {}),
             })
-            if i not in contrib_for:
-                continue
-            alert = build_alert(message, bundle, proba[i], float(score[i]), int(kind[i]), contrib_for[i])
-            try:
-                if not put_alert(alert):
-                    duplicates += not is_test
-                    continue
-            except Exception:
-                logger.exception("Alert write failed for %s", message["flow_id"])
-                failures.append(message_id)  # retry this record
-                continue
-            if is_test:
-                continue  # stored for the smoke check; nobody is paged
-            alerts_written += 1
-            try:
-                notify(alert)
-            except Exception:
-                # Alert is persisted; notification is best effort.
-                logger.exception("SNS publish failed for alert %s", alert["alert_id"])
-                notify_failures += 1
+            for detection in detections:
+                persist(build_detection_alert(message, bundle, detection, float(score[i])),
+                        message_id, is_test)
+            if i in contrib_for:
+                persist(build_alert(message, bundle, proba[i], float(score[i]), int(kind[i]), contrib_for[i]),
+                        message_id, is_test)
 
     try:
         write_predictions(predictions, getattr(context, "aws_request_id", None) or uuid.uuid4().hex)

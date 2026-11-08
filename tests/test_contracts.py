@@ -83,6 +83,10 @@ def test_flow_id_falls_back_to_five_tuple():
     lambda m: m.update(ts="yesterday"),
     lambda m: m.update(ts=float("nan")),
     lambda m: m.update(features=[1, 2]),
+    lambda m: m.update(detections={"detector": "trw_scan"}),
+    lambda m: m.update(detections=[{"verdict": "scanner"}]),
+    lambda m: m.update(detections=[{"detector": ""}]),
+    lambda m: m.update(detections=["trw_scan"]),
 ])
 def test_validate_rejects_bad_messages(mutate):
     msg = build_flow_message({"uid": "C1", "ts": 1.0}, {"dur": 0.0}, sensor_id="s")
@@ -110,3 +114,12 @@ def test_run_pipeline_publishes_contract_messages(tmp_path):
         msg = validate_flow_message(json.loads(line))
         assert msg["flow_id"].startswith("ci:")
         assert set(msg["features"]) == set(BASELINE_FEATURES)
+
+
+def test_detections_are_optional_and_validated():
+    plain = build_flow_message({"uid": "C1", "ts": 1.0}, {"dur": 0.0}, sensor_id="s")
+    assert "detections" not in plain  # older consumers see the same message
+    validate_flow_message(plain)
+    flagged = build_flow_message({"uid": "C1", "ts": 1.0}, {"dur": 0.0}, sensor_id="s",
+                                 detections=[{"detector": "trw_scan", "src_ip": "10.0.0.66"}])
+    assert validate_flow_message(flagged)["detections"][0]["detector"] == "trw_scan"
