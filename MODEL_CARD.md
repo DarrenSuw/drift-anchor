@@ -144,6 +144,10 @@ probability.
 - **Scan test false alarms:** on CSE-CIC-IDS2018's ordinary hosts, 0.75 per
   host per day. Its other 376 detections there were real internet scanners,
   which the dataset labels benign.
+- **Per-sensor thresholds:** a sensor can get its own threshold, set at 1%
+  on days of its traffic the operator vouches for (`scripts/sensor_thresholds.py`).
+  It is never below this release's unless explicitly allowed, and each alert
+  records which threshold decided it.
 - **Alerting health:** alert rate against the rate the threshold was
   chosen for, and observed precision from analyst verdicts, both in the
   daily report.

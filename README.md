@@ -868,7 +868,33 @@ aws lambda invoke --function-name drift-anchor-drift --payload '{"day":"YYYY-MM-
 awscurl --service execute-api --region ap-southeast-1 "$(terraform output -raw api_url)alerts"
 python scripts/export_feedback.py         # analyst verdicts -> data/feedback/labels.parquet
 python scripts/site_baseline.py --end YYYY-MM-DD --days 7 --upload   # after a week of trusted traffic
+python scripts/sensor_thresholds.py --end YYYY-MM-DD --days 7 --sensors <ids> --upload  # per-sensor thresholds
 ```
+
+**Per-sensor alert thresholds.** One threshold does not fit every sensor:
+on CSE-CIC-IDS2018 the release's false-alarms on 6.7% of ordinary hosts'
+flows and 9.7% of a server's, and a threshold set per sensor on its own
+recent traffic brings both under 1%
+([`results/cic_site_adaptation.json`](results/cic_site_adaptation.json)).
+- **Setting them:** `scripts/sensor_thresholds.py` reads days of the
+  prediction log you vouch for. For each sensor you name, it sets the
+  threshold at which 1% of those flows would have alerted, and writes
+  `references/<version>/thresholds.json`.
+- **How the scorer uses them:**
+  - it re-reads the file every 5 minutes and uses a sensor's own
+    threshold when there is one, the bundle's otherwise;
+  - every alert and prediction records which threshold decided it;
+  - smoke-test sensors always use the bundle's, so the deploy check keeps
+    testing the release itself;
+  - a missing file means the bundle's threshold everywhere, and an
+    unreadable one keeps the last good copy.
+- **Two guards:**
+  - a threshold is never set below the release's unless you pass
+    `--allow-lower`, so this can stop a noisy sensor flooding analysts but
+    cannot quietly lower the bar;
+  - the days are a claim the traffic was benign. A threshold built over an
+    attack would rise above it, so as with the site baseline, choose the
+    days and the sensors deliberately and rebuild after a known change.
 
 ---
 
@@ -938,7 +964,7 @@ drift-anchor/
 |   +-- modules/{ingestion,scoring,serving,monitoring}
 +-- scripts/                         # build_layer, release_model, e2e_check, export_feedback,
 |                                    # site_baseline, zeek_lab, drift_dilution, cic_ids2018,
-|                                    # cic_site_adaptation
+|                                    # cic_site_adaptation, sensor_thresholds
 +-- tests/                           # unit, handler, contract, drift, parity tests
 ```
 

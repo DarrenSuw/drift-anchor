@@ -148,6 +148,26 @@ data "aws_iam_policy_document" "scorer" {
     resources = ["${aws_s3_bucket.data.arn}/predictions/*"]
   }
 
+  # Per-sensor alert thresholds (scripts/sensor_thresholds.py), read with a
+  # short cache. The list grant on the prefix makes a missing file read as
+  # NoSuchKey (use the bundle's threshold) rather than AccessDenied.
+  statement {
+    sid       = "ReadSensorThresholds"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.data.arn}/references/*"]
+  }
+
+  statement {
+    sid       = "ListSensorThresholds"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.data.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["references/*"]
+    }
+  }
+
   statement {
     sid       = "ConsumeFlowQueue"
     actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
