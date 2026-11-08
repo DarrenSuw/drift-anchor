@@ -137,6 +137,7 @@ module "monitoring" {
   queue_name                 = element(split(":", module.ingestion.queue_arn), 5)
   dlq_name                   = module.ingestion.dlq_name
   alert_rate_alarm_threshold = var.alert_rate_alarm_threshold
+  serving_alarm_arns         = module.serving.alarm_arns
 }
 
 # ─── Ownership hand-offs ─────────────────────────────────────────────────────
