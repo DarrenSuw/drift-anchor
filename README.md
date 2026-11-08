@@ -48,6 +48,10 @@ TLS flow in UNSW-NB15's training split is an attack. Two labelled days
 from that network fix it on the server they come from: a never-seen DoS
 is detected at AUROC 1.00. They do not fix it on a server
 never labelled ([below](#does-a-little-site-data-fix-it-training-on-the-watched-network)).
+So the deployment now sets alert thresholds per sensor, from days of each
+sensor's own traffic the operator vouches for ([runbook](#runbook)). On
+that network, per-sensor thresholds bring the release's false alarms from
+6.7% of ordinary hosts' flows to 0.9%.
 
 **Nor does it reliably catch attack families it never trained on.**
 Holding each of the nine families out of training in turn
@@ -908,35 +912,37 @@ recent traffic brings both under 1%
 What the evidence above says is unsolved, and the experiment each one
 needs. Listed so nobody has to infer them from caveats.
 
-1. **The classifier does not transfer to a new network** (0 of 4,617 lab
-   attack flows), and even within UNSW-NB15 it misses families it never
-   trained on unless they resemble one it did (49.8% vs 77.5% detection,
-   leave-one-attack-out above). Measuring and closing the network gap
-   needs labelled traffic from a second network (item 4): training on lab
-   attacks and testing on the same lab would be circular, which is why it
-   is not done here. Expect features that encode the testbed's latency and
-   volume (`sload`, `dload`, `sinpkt`, `dinpkt`) to be the first to go.
-2. **No measured false-positive rate on real benign traffic.** The lab has
-   one benign host pair. The scan test's alpha is a per-walk bound under
-   its model assumptions, and the classifier's 1.09% FPR is on UNSW-NB15.
-   Both need a few days of real, consenting network traffic, scored
-   through the site-baseline workflow.
-3. **The drift alarm is not calibrated to a site.** Mixed-day dilution is
-   now measured ([above](#drift-on-mixed-days)): a full port scan needs
+1. **The classifier does not transfer to a new network, and labels fix it
+   only per sensor.** It gets 0 alerts on 4,617 lab attack flows, and 1 on
+   2,234,214 CSE-CIC-IDS2018 attack flows. Within UNSW-NB15 it misses
+   attack families it never trained on unless they resemble one it did
+   (49.8% vs 77.5%).
+   - **What site labels do:** two labelled days from the watched network
+     detect a never-seen attack a day later on the same server (AUROC
+     1.00), but not on a server never labelled (0.61/0.76).
+   - **What's missing:** the analyst feedback loop already records labels
+     (`labels/`). There is no retraining that uses them per sensor yet,
+     and no live evaluation of one on a later window.
+   - **A design choice to settle:** whether a model meant for unlabelled
+     sensors should drop the `ct_*` context features. Without them it
+     transfers better to an unseen server, but catches far less of a flood
+     (52% vs 100% of Hulk).
+2. **No false-positive rate on real benign traffic.** On a second,
+   independently generated network (CSE-CIC-IDS2018's ordinary hosts):
+   - the release false-alarms on 7.1% of flows;
+   - per-sensor thresholds bring that under 1% (they now ship;
+     runbook);
+   - the scan test raises 0.75 false alarms per host-day.
+
+   That network is still synthetic. A few days of real, consenting traffic,
+   scored through the site-baseline and sensor-threshold workflows, is the
+   remaining measurement.
+3. **The drift alarm is not calibrated to a site.** A full port scan needs
    ~3.5% of a day to trip the 0.25 alarm, while a 9-byte longer Host
-   header on every benign request trips it on one feature. A threshold set from the site's own
+   header on every benign request trips it on one feature
+   ([measured](#drift-on-mixed-days)). A threshold set from the site's own
    benign day-to-day PSI, over baselines of thousands of flows, needs the
    real traffic of item 2.
-4. **Cross-dataset evaluation: done, and it confirms item 1.** On
-   CSE-CIC-IDS2018 through real Zeek ([above](#a-second-dataset-cse-cic-ids2018-through-real-zeek)),
-   the release detects 1 of 2,234,214 attack flows and false-alarms on
-   7.1% of benign hosts' flows. The next step is training data from
-   the network being watched (labelled by the analyst feedback loop this
-   deployment already has), evaluated on a later window of that network.
-   Tested on CSE-CIC-IDS2018 ([above](#does-a-little-site-data-fix-it-training-on-the-watched-network)):
-   two labelled days carry over to a later day on the same server (AUROC
-   1.00 on a never-seen DoS), but not to an unlabelled server. So
-   labels and thresholds are needed per sensor.
 
 ## Repository Layout
 
