@@ -31,6 +31,12 @@ from typing import Any, Mapping
 FLOW_FEATURES_V1 = "drift-anchor/flow-features/v1"
 EXTRACTOR_VERSION = "zeek-conn/v2"  # v2: Argus-verified formulas, global ct_* window
 
+# Sensor ids with this prefix carry synthetic test traffic (scripts/e2e_check.py,
+# run after every deploy). The scorer handles it exactly like real traffic, so
+# the check exercises the real pipeline, but it never pages anyone and never
+# counts toward metrics, drift or observed precision.
+SYNTHETIC_SENSOR_PREFIX = "e2e-"
+
 _REQUIRED = {
     "schema": str,
     "flow_id": str,
@@ -38,6 +44,10 @@ _REQUIRED = {
     "ts": (int, float),
     "features": dict,
 }
+
+
+def is_synthetic_sensor(sensor_id: Any) -> bool:
+    return str(sensor_id or "").startswith(SYNTHETIC_SENSOR_PREFIX)
 
 
 class ContractError(ValueError):

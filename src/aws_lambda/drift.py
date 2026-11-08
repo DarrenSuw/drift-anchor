@@ -30,6 +30,7 @@ from typing import Any
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from contracts import is_synthetic_sensor
 from inference.drift import feature_psi, proportions, psi
 
 logger = logging.getLogger()
@@ -44,6 +45,10 @@ MAX_ROWS = int(os.environ.get("DRIFT_MAX_ROWS", "200000"))
 # Alert days whose verdicts are re-counted each run, so a verdict recorded
 # days after the alert still reaches a report.
 FEEDBACK_LOOKBACK_DAYS = int(os.environ.get("DRIFT_FEEDBACK_LOOKBACK_DAYS", "7"))
+# Sensors whose traffic is test traffic (scripts/e2e_check.py, run after every
+# deploy). It is drawn from the training distribution and half of it is
+# attacks, so counting it would pull PSI toward zero and the alert rate and
+# precision toward whatever the test sample happens to contain.
 PSI_MAJOR = 0.25
 
 s3 = boto3.client("s3")
@@ -55,12 +60,16 @@ def load_spec() -> dict:
     return json.loads(obj["Body"].read())
 
 
-def read_predictions(day: str, version: str) -> list[dict]:
-    """One row per flow. A retried batch re-logs flows it already wrote, so
-    counting both copies would skew PSI and the alert rate toward whatever
-    failed; the first copy of each flow_id wins."""
+def read_predictions(day: str, version: str) -> tuple[list[dict], int]:
+    """Real traffic only, one row per flow; also returns how many synthetic
+    rows were left out.
+
+    A retried batch re-logs flows it already wrote, so counting both copies
+    would skew PSI and the alert rate toward whatever failed; the first copy
+    of each flow_id wins."""
     rows: list[dict] = []
     seen: set[str] = set()
+    synthetic = 0
     pages = s3.get_paginator("list_objects_v2").paginate(
         Bucket=DATA_BUCKET, Prefix=f"predictions/dt={day}/")
     for page in pages:
@@ -70,6 +79,9 @@ def read_predictions(day: str, version: str) -> list[dict]:
                 row = json.loads(line)
                 if row.get("model_version") != version or "attack_score" not in row:
                     continue
+                if is_synthetic_sensor(row.get("sensor_id")):
+                    synthetic += 1
+                    continue
                 flow_id = row.get("flow_id")
                 if flow_id is not None:
                     if flow_id in seen:
@@ -77,8 +89,8 @@ def read_predictions(day: str, version: str) -> list[dict]:
                     seen.add(flow_id)
                 rows.append(row)
                 if len(rows) >= MAX_ROWS:
-                    return rows
-    return rows
+                    return rows, synthetic
+    return rows, synthetic
 
 
 def _days_ending(day: str, count: int) -> list[str]:
@@ -96,7 +108,7 @@ def feedback_summary(day: str, version: str, lookback_days: int | None = None) -
     """
     days = _days_ending(day, max(FEEDBACK_LOOKBACK_DAYS if lookback_days is None else lookback_days, 1))
     counts = {"true_positive": 0, "false_positive": 0}
-    alerts = 0
+    alerts = synthetic = 0
     table = ddb.Table(ALERTS_TABLE)
     for d in days:
         kwargs: dict[str, Any] = {"IndexName": "by-day", "KeyConditionExpression": Key("day").eq(d)}
@@ -104,6 +116,9 @@ def feedback_summary(day: str, version: str, lookback_days: int | None = None) -
             page = table.query(**kwargs)
             for item in page.get("Items", []):
                 if item.get("model_version") != version:
+                    continue
+                if is_synthetic_sensor(item.get("sensor_id")):
+                    synthetic += 1
                     continue
                 alerts += 1
                 verdict = item.get("feedback_verdict")
@@ -114,7 +129,7 @@ def feedback_summary(day: str, version: str, lookback_days: int | None = None) -
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
     reviewed = counts["true_positive"] + counts["false_positive"]
     return {"window_days": len(days), "window_start": days[0], "window_end": days[-1],
-            "alerts": alerts, "reviewed": reviewed, **counts,
+            "alerts": alerts, "synthetic_alerts_excluded": synthetic, "reviewed": reviewed, **counts,
             "observed_precision": counts["true_positive"] / reviewed if reviewed else None}
 
 
@@ -173,8 +188,9 @@ def lambda_handler(event: dict, context: Any) -> dict:
     day = (event or {}).get("day") or _yesterday()
     datetime.strptime(day, "%Y-%m-%d")  # reject malformed overrides
     spec = load_spec()
-    rows = read_predictions(day, spec["version"])
+    rows, synthetic = read_predictions(day, spec["version"])
     report = build_report(day, spec, rows, feedback_summary(day, spec["version"]))
+    report["synthetic_rows_excluded"] = synthetic
     s3.put_object(
         Bucket=DATA_BUCKET,
         Key=f"reports/drift/dt={day}/{spec['version']}.json",
@@ -187,5 +203,6 @@ def lambda_handler(event: dict, context: Any) -> dict:
             "AttackScorePSI": report["attack_score_psi"],
         })
     logger.info("Drift %s %s: %s rows, status %s", day, spec["version"], len(rows), report["status"])
-    return {k: report.get(k) for k in ("day", "model_version", "rows", "status",
-                                       "max_feature_psi", "attack_score_psi", "drifted_features")}
+    return {k: report.get(k) for k in ("day", "model_version", "rows", "synthetic_rows_excluded",
+                                       "status", "max_feature_psi", "attack_score_psi",
+                                       "drifted_features")}

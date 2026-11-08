@@ -12,6 +12,9 @@ Flow per invocation (one SQS batch):
   4. Append every prediction (with raw features) to S3 as gzip JSONL for
      drift analysis / retraining (Athena-queryable, partitioned by day).
   5. Emit CloudWatch metrics via Embedded Metric Format (stdout JSON).
+     Synthetic traffic (`e2e-` sensors: the post-deploy smoke test) is scored
+     and stored exactly like real traffic, so the check sees the real path,
+     but it is never notified and never counted in the traffic metrics.
   6. Return partial batch failures so only failed records are retried; after
      maxReceiveCount they land in the DLQ.
 
@@ -36,7 +39,7 @@ import boto3
 import numpy as np
 from botocore.exceptions import ClientError
 
-from contracts import ContractError, validate_flow_message
+from contracts import ContractError, is_synthetic_sensor, validate_flow_message
 from inference.bundle import FeatureError, InferenceBundle
 
 logger = logging.getLogger()
@@ -226,6 +229,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
             invalid += 1
 
     alerts_written = duplicates = notify_failures = 0
+    synthetic = 0
     predictions: list[dict] = []
 
     if scored:
@@ -238,6 +242,8 @@ def lambda_handler(event: dict, context: Any) -> dict:
         contrib_for = {row: contribs[j] for j, row in enumerate(alert_rows)}
 
         for i, (message_id, message) in enumerate(scored):
+            is_test = is_synthetic_sensor(message["sensor_id"])
+            synthetic += is_test
             predictions.append({
                 "flow_id": message["flow_id"],
                 "sensor_id": message["sensor_id"],
@@ -254,12 +260,14 @@ def lambda_handler(event: dict, context: Any) -> dict:
             alert = build_alert(message, bundle, proba[i], float(score[i]), int(kind[i]), contrib_for[i])
             try:
                 if not put_alert(alert):
-                    duplicates += 1
+                    duplicates += not is_test
                     continue
             except Exception:
                 logger.exception("Alert write failed for %s", message["flow_id"])
                 failures.append(message_id)  # retry this record
                 continue
+            if is_test:
+                continue  # stored for the smoke check; nobody is paged
             alerts_written += 1
             try:
                 notify(alert)
@@ -279,15 +287,19 @@ def lambda_handler(event: dict, context: Any) -> dict:
         already = set(failures)
         failures.extend(mid for mid, _ in scored if mid and mid not in already)
 
-    n = len(predictions)
-    flagged = sum(1 for p in predictions if p["alert"])
-    emit_metrics(
-        bundle.version,
+    real = [p for p in predictions if not is_synthetic_sensor(p["sensor_id"])]
+    n = len(real)
+    counts = dict(
         FlowsScored=n,
         AlertsWritten=alerts_written,
         DuplicateAlerts=duplicates,
         InvalidMessages=invalid,
         NotificationFailures=notify_failures,
-        AlertRate=(flagged / n) if n else 0.0,
+        SyntheticFlows=synthetic,
     )
+    if n:
+        # No datapoint for a batch with no real traffic: a 0 would pull the
+        # alarm's average down just as a smoke batch's ~45% would push it up.
+        counts["AlertRate"] = sum(1 for p in real if p["alert"]) / n
+    emit_metrics(bundle.version, **counts)
     return {"batchItemFailures": [{"itemIdentifier": mid} for mid in failures]}
