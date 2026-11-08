@@ -92,6 +92,7 @@ def build_thresholds(scores: dict[str, list[float]], bundle_threshold: float, ve
                      target_fpr: float = TARGET_FPR, min_rows: int = MIN_ROWS,
                      allow_lower: bool = False, only: set[str] | None = None) -> dict:
     sensors, skipped = {}, {}
+    created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for sensor, vals in sorted(scores.items()):
         if only is not None and sensor not in only:
             continue
@@ -108,10 +109,18 @@ def build_thresholds(scores: dict[str, list[float]], bundle_threshold: float, ve
             "rows": int(len(s)),
             "alert_rate_at_bundle_threshold": float((s >= bundle_threshold).mean()),
             "alert_rate_at_this_threshold": float((s >= t).mean()),
+            # Provenance on the entry itself: a later run for other sensors
+            # keeps this entry, and must not make it look like that run's.
+            "days": list(days),
+            "created_at": created_at,
+            "target_fpr": target_fpr,
+            "allow_lower": allow_lower,
+            "bundle_threshold": bundle_threshold,
         }
     return {
         "model_version": version,
-        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        # Top level: the latest run. Each sensor entry carries its own run's.
+        "created_at": created_at,
         "days": days,
         "target_fpr": target_fpr,
         "bundle_threshold": bundle_threshold,
