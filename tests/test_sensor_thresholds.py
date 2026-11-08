@@ -68,3 +68,64 @@ def test_the_scorer_reads_what_the_script_writes(monkeypatch):
     loaded = scorer.get_sensor_thresholds("v1", now=1.0)
     assert loaded == {"noisy": report["sensors"]["noisy"]["threshold"]}
     assert fake.get_object.call_args.kwargs["Key"] == "references/v1/thresholds.json"
+
+
+def test_threshold_clears_the_logs_rounding():
+    """Review regression: the log keeps 6 decimals, the scorer compares raw
+    scores. Flows logged at v may really score up to v + 5e-7; a threshold
+    just above v would let all of them alert."""
+    logged = np.array([0.5] * 50 + [0.1] * 950)          # 5% at one repeated value
+    t = st.threshold_for_fpr(logged, 0.01, resolution=st.LOG_RESOLUTION)
+    real = 0.5 + 4.9e-7                                   # rounds to 0.5 in the log
+    assert round(real, 6) == 0.5 and t > real
+    assert st.threshold_for_fpr(np.array([1.0] * 10), 0.01, resolution=1e-6) == 1.0  # stays a valid threshold
+
+
+def test_updating_one_sensor_keeps_the_others():
+    old = st.build_thresholds({"a": _scores(2000, 1.0), "b": _scores(2000, 1.0)}, 0.9, "v", [])
+    new = st.build_thresholds({"b": _scores(2000, 0.95)}, 0.9, "v", [])
+    merged, kept = st.merge_with_existing(new, old)
+    assert kept == ["a"] and set(merged["sensors"]) == {"a", "b"}
+    assert merged["sensors"]["b"] == new["sensors"]["b"] and merged["sensors"]["a"] == old["sensors"]["a"]
+    assert st.merge_with_existing(new, old, replace=True) == (new, [])
+    other_release = dict(old, model_version="v0")
+    assert st.merge_with_existing(new, other_release) == (new, [])
+
+
+class _FakeS3:
+    def __init__(self, objects):
+        self.objects = objects
+
+    def get_paginator(self, name):
+        objs = self.objects
+
+        class P:
+            def paginate(self, Bucket, Prefix):
+                return [{"Contents": [{"Key": k} for k in objs if k.startswith(Prefix)]}]
+        return P()
+
+    def get_object(self, Bucket, Key):
+        import io
+        return {"Body": io.BytesIO(self.objects[Key])}
+
+
+def test_reader_keeps_every_selected_row_and_only_what_it_needs():
+    import gzip
+    import json
+    rows = ([{"model_version": "v", "sensor_id": "small", "flow_id": f"s{i}", "attack_score": 0.1,
+              "features": {"x": 1}} for i in range(3)]
+            + [{"model_version": "v", "sensor_id": "busy", "flow_id": "b", "attack_score": 0.2}]
+            + [{"model_version": "v", "sensor_id": "e2e-x", "flow_id": "e", "attack_score": 0.9},
+               {"model_version": "old", "sensor_id": "small", "flow_id": "o", "attack_score": 0.9}])
+    body = gzip.compress("\n".join(json.dumps(r) for r in rows).encode())
+    s3 = _FakeS3({"predictions/dt=2026-11-14/a.jsonl.gz": body})
+    got = st.read_sensor_rows(s3, "bucket", "2026-11-14", "v", {"small"})
+    assert [r["flow_id"] for r in got] == ["s0", "s1", "s2"]
+    assert set(got[0]) == {"sensor_id", "flow_id", "attack_score"}
+    assert len(st.read_sensor_rows(s3, "bucket", "2026-11-14", "v", None)) == 4  # all real sensors
+
+
+def test_upload_needs_named_sensors(monkeypatch):
+    monkeypatch.setattr(st.sys, "argv", ["sensor_thresholds.py", "--end", "2026-11-14", "--upload"])
+    with pytest.raises(SystemExit, match="--sensors"):
+        st.main()
