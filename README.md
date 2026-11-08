@@ -23,13 +23,15 @@ TCP window, jitter, RTT, loss, ISNs, HTTP/FTP joins) add nothing measurable.
 The paper-style L0 number is not worth the train/serve skew. Full report:
 [`results/EVALUATION.md`](results/EVALUATION.md).
 
-**Checked on real packets, too.** A real-Zeek lab ([below](#real-zeek-real-packets-lab-check))
-found what the test split cannot: the model misses an nmap SYN scan
-entirely (UNSW-NB15 has almost no half-open flows), and drift measured
-against the training data fires on any new network. Both are handled in the
-deployment rather than hidden: a per-source sequential scan test on the
-sensor raises its own alerts, and drift is measured against the site's own
-baseline.
+**And on real packets, the classifier does not transfer.** A real-Zeek lab
+benchmark ([below](#real-zeek-real-packets-lab-benchmark)) ran four attack
+tools (nmap SYN scan, nikto, an HTTP flood, SSH brute force) against a
+server and scored the captures with the served release: **0 alerts across
+4,617 attack flows.** The test-split numbers above describe UNSW-NB15, not a
+new network. That result shaped the deployment rather than being hidden:
+drift is measured against the site's own baseline (benign 0.20 PSI, every
+attack window 8.0-18.4), and a per-source sequential scan test on the
+sensor raises its own alerts (it caught the scan the model missed).
 
 ---
 
@@ -136,64 +138,88 @@ L0 adds is within noise at the operating point.
 
 Caveats: one 2015 lab capture; rare classes have tens of test rows; Worms is a
 simulator fingerprint (below). Cross-network generalisation is unmeasured on
-labelled data; the Zeek lab below is a first look at it, and it found a
-blind spot.
+labelled data; the Zeek lab benchmark below measures it on real packets,
+and the answer is that it does not transfer.
 
-## Real Zeek, real packets: lab check
+## Real Zeek, real packets: lab benchmark
 
-`python scripts/zeek_lab.py` (Docker; official `python`, `alpine` and
-`zeek/zeek:9.0.1` images) captures traffic to a web server on a private
-network, runs **real Zeek** on the pcaps, and feeds `conn.log` through the
-sensor's own parser and extractor into the served release
-(`results/zeek_lab.json`). Each phase is its own capture, so labels are known
-by construction: two independent benign windows (a browsing-like mix of
-pages, a 2 MB download and 404s) and an nmap SYN scan of ports 1-1024. The
-report records the image digests and tool versions that produced it, and
-each run uses its own container and network names.
+The test split says how well the model separates UNSW-NB15's own traffic.
+It cannot say whether that transfers to a sensor on another network.
+`python scripts/zeek_lab.py` measures that directly: it attacks a server on
+a private Docker network from fresh client containers, captures the
+server's traffic with tcpdump, runs **real Zeek** (`zeek/zeek:9.0.1`) on
+the pcaps, and feeds `conn.log` through the sensor's own parser, extractor
+and scan test into the served release. Every phase is its own capture, so
+labels are known by construction, and a phase only counts if its tool
+reports that the attack completed (that line is kept as evidence). The
+report (`results/zeek_lab.json`) records the image digests and tool versions
+that produced it.
 
-| Phase | Flows | Model alerts | Max PSI vs training reference | Max PSI vs site baseline | Scan-test detections |
+| Phase | Flows | Model alerts | Top model score (threshold 0.956) | Max PSI vs site baseline | Scan-test detections |
 |---|--:|--:|--:|--:|--:|
-| benign (2nd window) | 144 | 0 | 8.4 (20/21 features > 0.25) | 0.17 (0/21) | 0 |
-| nmap SYN scan | 1,032 | **0** | 13.0 (20/21 features > 0.25) | **16.32** (19/21) | **1** |
+| benign (2nd window) | 146 | 0 | 0.14 | 0.20 (0/21) | 0 |
+| nmap SYN scan (ports 1-1024) | 1,032 | **0** | 0.15 | 14.88 (19/21) | 1 |
+| nikto web vulnerability scan | 2,278 | **0** | 0.61 | 8.02 (18/21) | 0 |
+| HTTP flood (ab, 2,000 req, c=50) | 1,280 | **0** | 0.40 | 9.00 (18/21) | 0 |
+| SSH brute force (hydra, 120 guesses) | 27 | **0** | 0.26 | 18.38 (19/21) | 0 |
 
-Two findings, both kept rather than tuned away:
+**What it shows, unvarnished:**
 
-- **The classifier misses a SYN scan entirely** (top score 0.16 vs the
-  0.956 threshold). This is a training-data gap, not an extraction bug:
-  UNSW-NB15's Reconnaissance flows are completed exchanges (median 10
-  packets, 564 bytes, state `FIN`), and of its ~257k rows only 84 have
-  state `RST`, 72 of them labelled Normal. A half-open probe — one SYN, one
-  RST — is a pattern the model has only ever seen as benign. The features
-  themselves are right: the `ct_*` windows saturate at 100 exactly as a
-  scan should drive them.
-- **PSI against the training reference cannot tell benign from hostile on a
-  new network.** Any network is far from the 2015 testbed on nearly every
-  feature, so the benign window alone drifts 20 of 21 features. Against a
-  baseline built from the site's own earlier benign traffic
-  (`inference.drift.site_reference`), benign stays around or under the 0.25
-  line and the scan is far above it. The residual benign PSI is mostly the
-  small-sample noise of a ~144-flow window (PSI's sampling bias scales
-  with (bins-1)(1/n+1/m); across runs it read 0.18-0.64); at daily
-  production volume it is far smaller.
+- **The classifier alerted on none of the four attack styles**
+  (0 of 4,617 attack flows). Its 77.6% test-split detection
+  does not carry over to real Zeek traffic from another network. The
+  clearest case is the SYN scan, and the cause there is the training data,
+  not extraction: UNSW-NB15's Reconnaissance flows are completed exchanges
+  (median 10 packets, 564 bytes, state `FIN`), and of its ~257k rows only
+  84 have state `RST`, 72 of them labelled Normal, so a half-open probe is
+  a pattern the model has only ever seen as benign. The `ct_*` windows
+  saturate at 100 exactly as a scan should drive them. More broadly, the
+  model learned what attacks looked like on one 2015 testbed; on a
+  low-latency LAN, the same attack tools produce flows it puts squarely
+  with Normal.
+- **Drift against the training reference cannot tell benign from hostile**
+  on a new network: the benign window alone reaches PSI
+  8.4 with 20 of 21 features over 0.25. Against a
+  baseline of the site's own earlier benign traffic
+  (`inference.drift.site_reference`, what the drift job now uses), benign
+  reads 0.20 while every attack window reads
+  8.0-18.4. Caveat: these windows are pure attack
+  traffic; in a real day mixed with benign traffic the shift is diluted, so
+  this is an upper bound on how loudly drift would speak. The benign
+  residual is mostly small-sample noise at ~146 flows (PSI's sampling
+  bias scales with (bins-1)(1/n+1/m); across runs it read 0.17-1.09).
+- **The SSH phase is a full brute force on purpose.** OpenSSH >= 9.8
+  refuses a source after repeated failed logins (`PerSourcePenalties`); it
+  cut hydra off a third of the way through on the first run. The lab turns
+  it off so the capture is the attack the report names, and each phase
+  only counts if its tool reports the attack completed.
+- **The scan test catches what the model cannot** — see below — and only
+  the scan: web scanning, flooding and password guessing complete their
+  TCP handshakes, so a handshake-failure test rightly says nothing.
+
+The deployment is built around that result rather than in spite of it:
+the model is one of three layers, each covering a different failure. What
+the lab does not show: false-positive rates (one benign host pair), or how
+these layers behave on mixed production traffic.
 
 **Closing the scan gap without pretending the data has it.** Retraining
-cannot fix the first finding: the dataset does not contain the pattern, and
+cannot fix the scan miss: the dataset does not contain the pattern, and
 training on lab-made scans then scoring the same lab would be circular. A
-scan is a property of a *source* across flows, so the sensor now runs a
+scan is a property of a *source* across flows, so the sensor runs a
 **Threshold Random Walk** (Jung, Paxson, Berger & Balakrishnan, IEEE S&P
 2004; `src/ingestion/scan_detector.py`): every first contact from a source
 to a new (host, port) either completes the TCP handshake or fails, and
 Wald's sequential test moves a likelihood ratio between "benign"
 (P(success) = 0.8) and "scanner" (0.2) until it crosses beta/alpha = 99
-(alpha 0.01, beta 0.99, the paper's defaults: four failed first contacts in
-a row). In the lab it flags the nmap source exactly once, after its 4th
-probe, while the model still scores every scan flow as benign. The
-detection rides on the triggering flow's message (`detections`, an
-optional contract field) and becomes its own alert (`detector: trw_scan`,
-the walk as evidence, no borrowed model explanation); drift reports keep
-the model's precision apart from the detector's. Limits, stated: the lab's
-benign traffic hits one service, so zero benign detections there says
-little about false positives. alpha bounds the false-alarm chance of one
+(alpha 0.01, beta 0.99, the paper's defaults: from a fresh walk, four
+failed first contacts in a row). In this run it flagged the nmap source
+exactly once, after its first 4 contacts, all failed. (Zeek writes
+conn.log rows as connections end, so in other runs the one successful
+contact, to the open port, landed early and it took 6 contacts, 5 failed.) The detection rides on the triggering flow's message
+(`detections`, an optional contract field) and becomes its own alert
+(`detector: trw_scan`, the walk as evidence, no borrowed model
+explanation); drift reports keep the model's precision apart from the
+detector's. Limits, stated: alpha bounds the false-alarm chance of one
 walk under the test's assumptions; the walk restarts after every "benign"
 decision so a source that turns hostile later is still caught, which means
 a benign source watched for days gets many walks and is *not* held to 1%
