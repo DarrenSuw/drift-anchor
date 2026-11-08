@@ -44,7 +44,10 @@ caught the scan the model missed).
 pipeline, CSE-CIC-IDS2018 ([below](#a-second-dataset-cse-cic-ids2018-through-real-zeek))
 gets 1 alert on 2,234,214 attack flows and false alarms on 7.1% of
 ordinary hosts' traffic. The main cause is a training-data artefact: every
-TLS flow in UNSW-NB15's training split is an attack.
+TLS flow in UNSW-NB15's training split is an attack. Two labelled days
+from that network fix it on the server they come from: a never-seen DoS
+is detected at AUROC 1.00. They do not fix it on a server
+never labelled ([below](#does-a-little-site-data-fix-it-training-on-the-watched-network)).
 
 **Nor does it reliably catch attack families it never trained on.**
 Holding each of the nine families out of training in turn
@@ -508,6 +511,86 @@ and states. The rule was fixed before its effect on held-out data was seen.
   data. Changing the live release for a gain that leaves it unusable would
   be motion, not progress.
 
+## Does a little site data fix it? Training on the watched network
+
+The deployment's answer to "it does not transfer" is to label the watched
+network's own traffic: analyst verdicts become labels (`POST /feedback`,
+`labels/`). `python scripts/cic_site_adaptation.py` puts that to the test on
+CSE-CIC-IDS2018, through the same Zeek pipeline and ground truth as above.
+Results: [`results/cic_site_adaptation.json`](results/cic_site_adaptation.json).
+
+**The setup: two labelled days, then the future.**
+- **Train** on UNSW-NB15 plus the site's first two captured days (Wed
+  14-02, Thu 15-02): the four ordinary hosts, server 172.31.69.25's own
+  traffic, and three attacks (SSH brute force, GoldenEye, Slowloris).
+- **Test** on three later days with **attacks never seen in training**:
+  - DoS Hulk (1,803,685 flows) on the same server;
+  - web brute force, XSS and SQL injection on **another server,
+    172.31.69.28**, which never appears in training;
+  - the same ordinary hosts, on days they were not trained on.
+- **Thresholds:** each sensor (ordinary hosts, server) gets its own,
+  at 1% on its own validation traffic, which is the last quarter of each
+  training day.
+- **Left out:** the refused-connection "attacks" (SlowHTTPTest, FTP brute
+  force), excluded from training and testing alike.
+
+| Model | AUROC at the trained server, later day | AUROC at the new server (22/23 Feb) | Hulk detected | Web attacks detected | False alarms, ordinary hosts | False alarms, trained server | False alarms, new server (22/23 Feb) | UNSW-NB15 test detection |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| Release (UNSW-NB15, 10-class) | 0.64 | 0.39/0.46 | 0.0% | 0.0% | 0.9% | 0.9% | 0.1%/0.2% | 77.6% |
+| Binary, UNSW-NB15 only | 0.05 | 0.43/0.57 | 0.0% | 0.0% | 1.1% | 1.4% | 10.8%/0.3% | 78.1% |
+| **Site-adapted** (UNSW-NB15 + 2 site days) | 1.00 | 0.62/0.75 | 100.0% | 64.8% | 2.2% | 3.9% | 44.8%/32.5% | 77.9% |
+| Site-adapted, no `ct_*` features | 0.96 | 0.75/0.97 | 77.3% | 96.1% | 0.7% | 4.3% | 47.0%/35.2% | 71.1% |
+
+AUROC is threshold-free, measured at the attacked server only (attacks
+against that server's own benign traffic), so where a flow was captured
+cannot help. Detection and false alarms are at per-sensor thresholds set
+on the site's validation traffic, for every model, release included;
+UNSW-NB15 detection is at each model's own UNSW validation threshold.
+
+**What it shows:**
+
+- **You cannot threshold your way out.** The table's thresholds are already
+  set on the site's own traffic: that brings the UNSW-only model's false
+  alarms to 1.1% on the hosts and 1.4% on the trained server, and it still
+  detects nothing. Its AUROC at the server is
+  0.05 for Hulk, worse than chance: it ranks the flood as *more* benign
+  than the server's normal traffic.
+- **Two days of site labels transfer in time on the same server.** The
+  site-adapted model detects 100.0% of Hulk, an attack it never saw, a day
+  later (AUROC 1.00), at 3.9% false alarms on that server and
+  2.2% on the ordinary hosts. It still detects 77.9% on
+  UNSW-NB15's test split at that split's own threshold, against the
+  release's 77.6%, so nothing was given up.
+- **They do not transfer to another server.** On 172.31.69.28, the
+  site-adapted model's AUROC is 0.62/0.75, and its threshold false-alarms on
+  a third or more of that server's traffic.
+- **The `ct_*` features learn the capture point.** Every site training
+  attack was captured at the server (98,344 flows, none at the
+  ordinary hosts), against 1,480 benign server flows. The connection
+  windows (`ct_*`) count recent traffic *at the sensor*, so they encode
+  "this is the attacked server" as much as "this is an attack". Without
+  them, the same training gives AUROC 0.96 on the trained server
+  but 0.75/0.97 on the new one, against 0.62/0.75 with them. Per-flow
+  features carry over to an unseen server; context features do not.
+
+**What it means for the deployment:**
+- **Labels must come from each sensor's own traffic.** The feedback loop
+  is the right mechanism, but it has to be applied per sensor; a server
+  added later needs its own labels.
+- **Thresholds are per sensor too.** An ordinary host's benign traffic and
+  a busy server's sit in different places on the score.
+- **Keep both feature sets in view.** A model meant for sensors it was
+  not trained at should drop or down-weight the `ct_*` context features;
+  one for a sensor with its own labels can keep them.
+
+**Limits.** One synthetic network, four ordinary hosts and two servers;
+the attacks come from the dataset's own tooling, and "same server, later
+day" is one day later. The validation traffic that sets the thresholds is
+small for the server (1,686 flows), so its 1% is coarse. Hulk dominates
+the trained-server numbers by volume. This is evidence about how to adapt
+the model, not a replacement release: shipping one would need labels from
+the network it watches, which only the deployment can produce.
+
 ## v1 Ablation Findings (argmax decision, kept for history)
 
 Numbers below are from `src/train_baseline.py` (argmax decision; its
@@ -816,6 +899,10 @@ needs. Listed so nobody has to infer them from caveats.
    7.1% of benign hosts' flows. The next step is training data from
    the network being watched (labelled by the analyst feedback loop this
    deployment already has), evaluated on a later window of that network.
+   Tested on CSE-CIC-IDS2018 ([above](#does-a-little-site-data-fix-it-training-on-the-watched-network)):
+   two labelled days carry over to a later day on the same server (AUROC
+   1.00 on a never-seen DoS), but not to an unlabelled server. So
+   labels and thresholds are needed per sensor.
 
 ## Repository Layout
 
@@ -847,7 +934,8 @@ drift-anchor/
 |   +-- bootstrap/                   # admin stack: state, budget, OIDC roles, boundary
 |   +-- modules/{ingestion,scoring,serving,monitoring}
 +-- scripts/                         # build_layer, release_model, e2e_check, export_feedback,
-|                                    # site_baseline, zeek_lab, drift_dilution, cic_ids2018
+|                                    # site_baseline, zeek_lab, drift_dilution, cic_ids2018,
+|                                    # cic_site_adaptation
 +-- tests/                           # unit, handler, contract, drift, parity tests
 ```
 
@@ -864,6 +952,7 @@ python -m src.baselines                  # ~30 min: results/baselines.json
 python -m src.support_floor              # ~5 min: candidate model + results/support_floor.json
 python scripts/cic_ids2018.py fetch      # ~1.3 GB of ranged S3 reads, Zeek in docker
 python scripts/cic_ids2018.py evaluate   # results/cic_ids2018.json
+python scripts/cic_site_adaptation.py    # results/cic_site_adaptation.json (needs the later days' hosts)
 python scripts/drift_dilution.py         # needs lab captures in data/lab (zeek_lab.py --keep)
 python -m pytest -q                      # parity tests run when artifacts exist
 ```
