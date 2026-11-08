@@ -1,8 +1,14 @@
 # ─── Operations dashboard ────────────────────────────────────────────────────
 # One page answering "is it working, and is it still the model we validated?"
 # Inside the always-free tier: 3 dashboards of up to 50 metrics; this one
-# shows about 18 and creates no custom metrics of its own. Lines are drawn at
-# the alarm thresholds so a chart reads the same way the alarms do.
+# shows about 18 and creates no custom metrics of its own (alarm status widgets
+# are free). Every alarm's state is in the status row; where a threshold is
+# more than "any non-zero value", its line is drawn on the chart too.
+#
+# The page opens on the last 3 days. CloudWatch has no per-widget time range,
+# and the drift job writes one PSI point a day: the console's default 3 hours
+# would almost always show an empty drift chart. periodOverride = inherit
+# keeps each chart's own period, so the 5-minute charts stay 5-minute.
 
 locals {
   ns  = "DriftAnchor"
@@ -22,7 +28,18 @@ locals {
       }
     },
     {
-      type = "metric", x = 0, y = 2, width = 8, height = 6
+      type = "alarm", x = 0, y = 2, width = 24, height = 3
+      properties = {
+        title  = "Alarms (all notify the ops topic)"
+        sortBy = "stateUpdatedTimestamp"
+        alarms = concat(var.serving_alarm_arns, [
+          aws_cloudwatch_metric_alarm.drift_job_failed.arn,
+          aws_cloudwatch_metric_alarm.feature_drift.arn,
+        ])
+      }
+    },
+    {
+      type = "metric", x = 0, y = 5, width = 8, height = 6
       properties = {
         title  = "Flows scored and alerts written (real traffic) vs smoke tests"
         region = var.aws_region, view = "timeSeries", stat = "Sum", period = 300
@@ -34,7 +51,7 @@ locals {
       }
     },
     {
-      type = "metric", x = 8, y = 2, width = 8, height = 6
+      type = "metric", x = 8, y = 5, width = 8, height = 6
       properties = {
         title   = "Alert rate (share of flows alerting)"
         region  = var.aws_region, view = "timeSeries", stat = "Average", period = 300
@@ -46,7 +63,7 @@ locals {
       }
     },
     {
-      type = "metric", x = 16, y = 2, width = 8, height = 6
+      type = "metric", x = 16, y = 5, width = 8, height = 6
       properties = {
         title  = "Rejected input and delivery problems"
         region = var.aws_region, view = "timeSeries", stat = "Sum", period = 300
@@ -58,7 +75,7 @@ locals {
       }
     },
     {
-      type = "metric", x = 0, y = 8, width = 8, height = 6
+      type = "metric", x = 0, y = 11, width = 8, height = 6
       properties = {
         title  = "Scorer health"
         region = var.aws_region, view = "timeSeries", period = 300
@@ -67,10 +84,13 @@ locals {
           ["AWS/Lambda", "Throttles", "FunctionName", var.scorer_function_name, { stat = "Sum" }],
           ["AWS/Lambda", "Duration", "FunctionName", var.scorer_function_name, { stat = "p95", yAxis = "right" }],
         ]
+        annotations = { horizontal = [
+          { label = "scorer-errors alarm (≥ 1 in 5 min)", value = 1, yAxis = "left" },
+        ] }
       }
     },
     {
-      type = "metric", x = 8, y = 8, width = 8, height = 6
+      type = "metric", x = 8, y = 11, width = 8, height = 6
       properties = {
         title  = "Queue backlog and dead letters"
         region = var.aws_region, view = "timeSeries", stat = "Maximum", period = 300
@@ -82,7 +102,7 @@ locals {
       }
     },
     {
-      type = "metric", x = 16, y = 8, width = 8, height = 6
+      type = "metric", x = 16, y = 11, width = 8, height = 6
       properties = {
         title  = "API and drift job errors"
         region = var.aws_region, view = "timeSeries", stat = "Sum", period = 3600
@@ -94,7 +114,7 @@ locals {
       }
     },
     {
-      type = "metric", x = 0, y = 14, width = 24, height = 6
+      type = "metric", x = 0, y = 17, width = 24, height = 6
       properties = {
         title  = "Daily drift vs training (PSI)"
         region = var.aws_region, view = "timeSeries", stat = "Maximum", period = 86400
@@ -113,5 +133,9 @@ locals {
 
 resource "aws_cloudwatch_dashboard" "ops" {
   dashboard_name = "${var.prefix}-ops"
-  dashboard_body = jsonencode({ widgets = local.dashboard_widgets })
+  dashboard_body = jsonencode({
+    start          = "-P3D"
+    periodOverride = "inherit"
+    widgets        = local.dashboard_widgets
+  })
 }

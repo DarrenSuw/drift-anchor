@@ -91,6 +91,11 @@ variable "dlq_name" {
   type = string
 }
 
+variable "serving_alarm_arns" {
+  description = "Alarms owned by the serving module, shown in the dashboard's status row."
+  type        = list(string)
+}
+
 variable "alert_rate_alarm_threshold" {
   description = "Drawn on the alert-rate chart so it reads like the alarm."
   type        = number

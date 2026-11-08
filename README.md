@@ -306,8 +306,11 @@ EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs trai
   older 3.0.x silently drops the per-class `base_score`; e2e caught it).
 - **Dashboard** — one CloudWatch page (`terraform output dashboard_url`):
   traffic and alerts, alert rate, rejected input, scorer errors and latency,
-  queue backlog and DLQ depth, API and drift-job errors, and daily PSI, with
-  each alarm's threshold drawn on its chart so the page reads like the alarms.
+  queue backlog and DLQ depth, API and drift-job errors, and daily PSI, under
+  a status row showing every alarm's state. Thresholds are drawn on the
+  alert-rate, scorer-error and PSI charts; the DLQ and drift-job alarms fire
+  on any non-zero value. The page opens on the last 3 days so the daily PSI
+  points are in view.
 
 ### Infrastructure and delivery
 
