@@ -36,7 +36,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from aws_lambda import drift  # noqa: E402
 from inference.drift import site_reference  # noqa: E402
 
-MIN_ROWS = 1000  # quantile bins and PSI are too noisy below this (zeek_lab: 143 flows -> 0.64)
+MIN_ROWS = 1000  # below this, sampling noise alone moves PSI (zeek_lab: ~145 benign flows read 0.28-0.64)
 
 
 def build_site_baseline(rows: list[dict], spec: dict, days: list[str]) -> tuple[dict, int]:
