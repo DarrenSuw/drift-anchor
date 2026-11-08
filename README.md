@@ -15,7 +15,12 @@ stay inside the AWS always-free tier.
 | Benign false-positive rate (target 1% on val) | **1.09%** → 10,941 alerts per 1M benign flows |
 | Same model at 0.1% FPR target | 59.4% detection, 1,485 alerts per 1M benign flows |
 | Full 39-feature L0 model at the same FPR | 77.9% (CI overlaps) — needs 18 features the sensor cannot produce |
+| Simpler models, same features and FPR | random forest 73.9%, logistic regression 20.7% |
+| Retraining variance (5 seeds) | 77.2%-77.5% detection |
 | Attack-score calibration (ECE, test) | 0.053 raw → 0.004 isotonic |
+
+Intended use, limits, precision at realistic attack rates and data
+handling: [`MODEL_CARD.md`](MODEL_CARD.md).
 
 The finding that shaped the deployment: once alerts are thresholded on
 `1 - P(Normal)` at a fixed benign FPR, the unreproducible Argus features (TTL,
@@ -149,6 +154,52 @@ Caveats: one 2015 lab capture; rare classes have tens of test rows; Worms is a
 simulator fingerprint (below). Cross-network generalisation is unmeasured on
 labelled data; the Zeek lab benchmark below measures it on real packets,
 and the answer is that it does not transfer.
+
+## Baselines, seed variance and tuning
+
+`python -m src.baselines` asks three questions the headline leaves open,
+each under the deployed protocol (threshold at 1% validation-benign FPR,
+test scored once, every choice made on validation). Same 21 `L6_live`
+features and the same capped class weights throughout. Results:
+[`results/baselines.json`](results/baselines.json).
+
+**Does XGBoost earn its complexity?**
+
+| Model | Val detection | Test detection (95% CI) | Test FPR | Test AUROC | Test avg. precision |
+|---|--:|--:|--:|--:|--:|
+| Logistic regression (one-hot, signed-log numerics) | 21.4% | 20.7% (19.9-21.5) | 1.0% | 0.900 | 0.857 |
+| Random forest (300 trees) | 73.8% | 73.9% (73.1-74.7) | 1.1% | 0.980 | 0.975 |
+| **XGBoost, deployed configuration** | 77.2% | 77.5% (76.7-78.3) | 1.1% | 0.982 | 0.978 |
+
+Yes. A linear model ranks attacks reasonably (AUROC
+0.90) but collapses at the operating point: at 1% FPR the threshold sits
+in the tail, where a linear boundary over these features has little to
+offer. A random forest gets close in AUROC and average precision, but
+detects 3.6 points fewer attacks at the deployed threshold, with
+non-overlapping intervals. The baselines got one sensible configuration
+each, not a search, so the gap is an upper bound on what tuning them would
+leave.
+
+**How much of 77.6% is the seed?** Almost none. Retrained with
+5 seeds, the deployed configuration detects
+77.2%-77.5% of test attacks (sd 0.14 points) at 1.06-1.12% FPR, against a
+test-sampling interval of ±0.8 points. Test sampling, not training
+randomness, dominates the uncertainty in the headline.
+
+**Was the configuration tuned?** It was not, so here it is, on validation
+detection only:
+
+| Depth | lr 0.05 | lr 0.1 |
+|---|--:|--:|
+| 4 | 75.7% * | 76.5% |
+| 6 | 77.2% (deployed) | 77.1% |
+| 8 | 77.6% | 77.1% |
+
+Validation picks lr 0.05, depth 8 (77.6% against 77.2% for the
+deployed one; seeds alone move validation over
+76.8%-77.2%). On test it detects 77.7% against 77.5%, inside the
+interval. Not worth a new release: the served configuration is within
+noise of the best one in the grid. * Hit the 3,000-round cap before early stopping; more rounds might add a little.
 
 ## Unseen attack families: leave-one-attack-out
 
@@ -670,6 +721,7 @@ needs. Listed so nobody has to infer them from caveats.
 
 ```
 drift-anchor/
++-- MODEL_CARD.md                    # intended use, metrics by family and base rate, limits
 +-- data/                            # original CSVs (never modified) + processed/
 +-- models/                          # encoders, scaler, levels/<level>.ubj, bundles/<version>/
 +-- results/                         # EVALUATION.md, eval_v2.json, leave_one_out.json, zeek_lab.json, audits
@@ -678,6 +730,7 @@ drift-anchor/
 |   +-- data_audit.py / rebuild_split.py / preprocess.py
 |   +-- train_select.py              # v2: train all levels, select+threshold+calibrate on val
 |   +-- leave_one_out.py             # unseen-family study: hold each attack family out in turn
+|   +-- baselines.py                 # simpler models, seed variance, tuning grid (val only)
 |   +-- report_eval.py               # eval_v2.json -> results/EVALUATION.md
 |   +-- train_baseline.py            # v1 ablation (history; Worms fingerprint analysis)
 |   +-- export_bundle.py             # level -> serving bundle (+ decision, drift reference)
@@ -706,6 +759,7 @@ python -m src.preprocess                 # encode + scale (fit on train only)
 python -m src.train_select               # ~10 min on CPU: all levels, honest selection
 python -m src.report_eval                # results/EVALUATION.md
 python -m src.leave_one_out              # ~15 min: results/leave_one_out.json
+python -m src.baselines                  # ~30 min: results/baselines.json
 python scripts/drift_dilution.py         # needs lab captures in data/lab (zeek_lab.py --keep)
 python -m pytest -q                      # parity tests run when artifacts exist
 ```

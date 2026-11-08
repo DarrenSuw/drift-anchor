@@ -1,0 +1,154 @@
+# Model card: `xgb-live-v2.1`
+
+The served flow classifier of Drift-Anchor, in the format of Mitchell et al.,
+"Model Cards for Model Reporting" (FAT* 2019). Every number here is
+reproduced by a script in this repository; the source is named next to it.
+
+## Model details
+
+| | |
+|---|---|
+| Release | `xgb-live-v2.1`, exported 2026-11-07 (`models/bundles/xgb-live-v2.1/bundle.json`) |
+| Algorithm | XGBoost 3.4.1, `multi:softprob` over 10 classes (Normal + 9 UNSW-NB15 attack families), 2,291 boosting rounds of 10 trees each (best iteration 2,290) |
+| Training | lr 0.05, depth 6, subsample 0.8, colsample 0.8, early stopping on validation log-loss, class weights capped at 10x (`src/train_select.py`) |
+| Inputs | 21 features of one network flow that a Zeek sensor reproduces exactly (`config.LIVE_FEATURES`): byte, packet, duration and rate counts, inter-packet times, protocol, service, connection state, and seven `ct_*` counts over the last 100 connections |
+| Output | `attack_score = 1 - P(Normal)`; an alert when it is >= 0.9560; the attack type is the most likely attack class; `confidence` is the isotonic-calibrated P(attack); five TreeSHAP contributions explain each alert |
+| Decision | Threshold chosen so 1% of *validation* benign flows alert; test data was never used for a choice |
+| Code and licence | This repository |
+
+## Intended use
+
+- **For:** triage on a network monitored with consent. Alerts are leads
+  for an analyst, who records a verdict (`POST /feedback`). Those verdicts
+  become labels for the next model.
+- **Run alongside its two companions,** never alone: the per-source scan
+  test on the sensor (`src/ingestion/scan_detector.py`) and daily drift
+  against the site's own baseline. Each covers a failure the classifier has
+  (below).
+- **Not for:**
+  - automated blocking or any action without a person in the loop;
+  - evidence about an individual;
+  - networks where nobody reviews alerts;
+  - a claim of protection against attacks outside UNSW-NB15's nine
+    families.
+
+## Training and evaluation data
+
+UNSW-NB15 (Moustafa & Slay, 2015): synthetic traffic from one traffic
+generator on one testbed in 2015.
+
+- **The official split was not used.** It leaks: 133k train/test pairs of
+  identical rows. `src/rebuild_split.py` deduplicates and drops rows whose
+  identical features carry conflicting labels, then re-splits 70/15/15,
+  stratified.
+- **Split sizes:** 105,867 train, 22,686 validation, 22,686 test.
+- **Composition:** test is 56.4% Normal (12,796 flows); the rest are
+  attacks (9,890).
+
+## Metrics: test split, scored once
+
+Source: `results/eval_v2.json`; intervals are 1,000-sample bootstraps over
+test rows.
+
+| Target FPR (set on val) | Detection | Test FPR | Alerts per 1M benign flows |
+|---|--:|--:|--:|
+| 0.1% | 59.4% | 0.15% | 1,485 |
+| 0.5% | 72.5% | 0.57% | 5,705 |
+| **1% (deployed)** | **77.6%** (76.7-78.4) | **1.09%** (0.92-1.28) | 10,941 |
+| 5% | 88.4% | 5.13% | 51,344 |
+
+- **Calibration:** attack-score ECE is 0.053 raw and 0.004 after isotonic
+  calibration on validation.
+- **Macro F1 over 10 classes:** 0.708 (0.683-0.729).
+
+### Per attack family at the deployed threshold
+
+From the reference fold of `results/leave_one_out.json`, a retrain that
+reproduces the release (77.5% detection, 1.11% FPR):
+
+| Family | Test rows | Detected (95% Wilson CI) |
+|---|--:|--:|
+| Reconnaissance | 1,263 | 99.4% (98.9-99.7) |
+| Generic | 1,092 | 98.4% (97.5-99.0) |
+| Exploits | 3,818 | 92.9% (92.0-93.7) |
+| Backdoor | 52 | 90.4% (79.4-95.8) |
+| DoS | 544 | 89.2% (86.3-91.5) |
+| Shellcode | 217 | 83.4% (77.9-87.8) |
+| Fuzzers | 2,813 | **37.2%** (35.4-39.0) |
+| Analysis | 67 | **11.9%** (6.2-21.8) |
+| Worms | 24 | 100% (86.2-100), a simulator fingerprint (README, v1 findings) |
+
+### Precision depends on how rare attacks are
+
+The test split is 44% attacks, so its 98.2% alert precision does not carry
+over to a real network. At the same operating point:
+
+| Share of flows that are attacks | Alert precision at 1% FPR | at 0.1% FPR |
+|---|--:|--:|
+| 43.6% (test split) | 98.2% | 99.7% |
+| 10% | 88.7% | 97.8% |
+| 1% | 41.7% | 80.0% |
+| 0.1% | 6.6% | 28.4% |
+
+On a network where 1 flow in 1,000 is hostile, most alerts at the deployed
+threshold are false. The 0.1% target trades detection (59.4%) for alerts an
+analyst can trust. For the same reason, the calibrated `confidence` is
+P(attack) at UNSW-NB15's base rate. On another network it must be
+re-weighted to that network's prior before anyone reads it as a
+probability.
+
+## Quantitative analyses
+
+| Question | Answer | Source |
+|---|---|---|
+| Does a simpler model do as well? | No. Same features and protocol: random forest 73.9% (CI 73.1-74.7), logistic regression 20.7% | `results/baselines.json` |
+| How much is seed luck? | Little. 5 seeds: 77.2-77.5% (sd 0.14 points) | `results/baselines.json` |
+| Was it tuned? | No. A validation grid picks depth 8: +0.1 points on test, inside the interval | `results/baselines.json` |
+| Do unreproducible features help? | No measurable gain. The 39-feature model reaches 77.9%, CIs overlap | `results/eval_v2.json` |
+| Attack families never trained on? | 49.8% detected, against 77.5% when trained on. Generic 98.4% → 15.9%, Fuzzers 37.2% → 6.6% | `results/leave_one_out.json` |
+| Real Zeek, another network? | **0 alerts on 4,617 attack flows** (nmap, nikto, HTTP flood, SSH brute force) | `results/zeek_lab.json` |
+
+## Limitations
+
+- **It does not transfer to a new network.** Every number above describes
+  UNSW-NB15. On a lab network it detected nothing, so treat it as a
+  research artefact until it has been evaluated on, and likely retrained
+  with, labelled traffic from the network it watches.
+- **Half-open scans are invisible to it.** UNSW-NB15's few `RST` flows are
+  mostly labelled Normal. The sensor's scan test exists for this.
+- **Weak families:** Fuzzers and Analysis are mostly missed even on the
+  test split.
+- **No real false-positive rate.** The 1.09% is on UNSW-NB15's synthetic
+  benign traffic.
+- **Adversarial robustness was not evaluated.** Flow features are easy to
+  shape (padding, timing), and nothing here tests evasion.
+- **Ageing:** the training data is from 2015, and protocols, encryption and
+  attack tooling have moved since.
+
+## Monitoring
+
+- **Daily drift:** PSI of every feature against the site's own baseline;
+  an alarm fires above 0.25.
+  - It is a model-health signal, not an attack detector. A full port scan
+    needs about 3.5% of a day's flows to move it, while a 9-byte change to
+    every benign request can trip it on its own (`results/drift_dilution.json`).
+  - Rebuild the baseline after deliberate workload changes.
+- **Alerting health:** alert rate against the rate the threshold was
+  chosen for, and observed precision from analyst verdicts, both in the
+  daily report.
+
+## Ethical considerations and data handling
+
+- **Personal data:** flow records carry IP addresses and ports, and can be
+  linked to people. Monitor only networks you are authorised to monitor,
+  with the users' knowledge.
+- **Retention, all in the deployer's AWS account:**
+  - prediction logs expire after 90 days (`prediction_retention_days`);
+  - alerts after 30 days (`ALERT_TTL_DAYS`);
+  - analyst labels are kept, because they are training data.
+- **False positives cost people time and can cost trust.** At realistic
+  attack rates most alerts are false (above), so an alert must never be
+  treated as a finding against a host's user.
+- **Test traffic:** the deploy smoke test's traffic (`e2e-` sensors) is
+  stored but never notified or counted in metrics, so tests cannot page
+  anyone or skew the numbers.
