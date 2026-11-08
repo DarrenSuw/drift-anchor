@@ -1,0 +1,224 @@
+"""
+Real Zeek on real packets: how does the served model see lab traffic?
+
+    python scripts/zeek_lab.py                       # bundle xgb-live-v2.1
+    python scripts/zeek_lab.py --keep                # leave pcaps/logs in data/lab/
+
+Everything runs in throwaway containers on a private Docker network, from
+pinned official images only (python, alpine, zeek/zeek):
+
+  1. A web server (python http.server) with a few files, and tcpdump
+     capturing in the server's own network namespace — so the capture sees
+     exactly the traffic a sensor in front of that host would see.
+  2. Phases, each captured to its own pcap so its flows are labelled by
+     construction:
+       baseline  benign web fetches (index, a 2 MB file, small files, 404s)
+       benign    the same mix again, later: a second, independent benign window
+       scan      nmap SYN scan of ports 1-1024, then a version probe of the
+                 open port (Reconnaissance in UNSW-NB15 terms)
+  3. Zeek reads each pcap and writes conn.log.
+  4. The repo's own parser and FlowFeatureExtractor turn conn.log into
+     FLOW_FEATURES_V1 messages — the code the sensor runs — and the release's
+     bundle scores them offline, which is what the cloud scorer computes
+     (tests/test_bundle_parity.py, and every deploy's smoke test, hold that).
+  5. Drift, two ways, with the drift job's own PSI code: against the
+     bundle's training reference, and against a site reference built from
+     the baseline phase (inference.drift.site_reference).
+
+Writes results/zeek_lab.json. This is a check on lab flows from one host
+pair, not an evaluation: the evaluation numbers are in results/EVALUATION.md.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import time
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
+
+from src.config import DATA_DIR, RESULTS_DIR  # noqa: E402
+from src.ingestion.feature_extractor import FlowFeatureExtractor  # noqa: E402
+from src.ingestion.zeek_parser import build_messages_from_conn_log  # noqa: E402
+from inference.bundle import InferenceBundle  # noqa: E402
+from inference.drift import feature_psi, proportions, psi, site_reference  # noqa: E402
+
+NET = "da-lab"
+SERVER = "da-lab-server"
+CAPTURE = "da-lab-capture"
+TOOLS_IMAGE = "da-lab-tools:1"
+IMAGES = {"server": "python:3.12-alpine", "base": "alpine:3.23.8", "zeek": "zeek/zeek:9.0.1"}
+PSI_MAJOR = 0.25
+
+TOOLS_DOCKERFILE = f"""FROM {IMAGES['base']}
+RUN apk add --no-cache curl nmap nmap-scripts tcpdump
+"""
+
+SERVER_SETUP = (
+    "mkdir -p /srv && cd /srv && head -c 2097152 /dev/urandom > big.bin "
+    "&& head -c 20000 /dev/urandom > page.bin && echo ok > index.html "
+    "&& exec python -m http.server 8080"
+)
+
+# A browsing-like mix: mostly small pages, some downloads, the odd 404.
+BENIGN = (
+    "for i in $(seq 1 150); do "
+    "  case $((RANDOM % 6)) in "
+    f"    0|1|2) p=/ ;; 3) p=/page.bin ;; 4) p=/big.bin ;; *) p=/missing-$i ;; "
+    "  esac; "
+    f"  curl -s -o /dev/null http://{SERVER}:8080$p; "
+    "  sleep 0.$((RANDOM % 5)); "
+    "done"
+)
+
+PHASES = {
+    "baseline": BENIGN,
+    "benign": BENIGN,
+    "scan": f"nmap -sS -T4 -p 1-1024 {SERVER} && nmap -sV -p 8080 {SERVER}",
+}
+
+
+def docker(*args: str, check: bool = True) -> None:
+    subprocess.run(["docker", *args], check=check, text=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
+def cleanup() -> None:
+    for name in (CAPTURE, SERVER):
+        docker("rm", "-f", name, check=False)
+    docker("network", "rm", NET, check=False)
+
+
+def capture_phase(name: str, command: str, out_dir: Path) -> Path:
+    """Run one client phase while tcpdump records the server's interface."""
+    docker("run", "-d", "--name", CAPTURE, "--network", f"container:{SERVER}",
+           "--cap-add", "NET_RAW", "--cap-add", "NET_ADMIN",
+           "-v", f"{out_dir}:/out", TOOLS_IMAGE,
+           "tcpdump", "-i", "eth0", "-U", "-w", f"/out/{name}.pcap",
+           "not arp and not port 53")
+    time.sleep(2)  # let tcpdump attach before the first packet
+    docker("run", "--rm", "--network", NET, TOOLS_IMAGE, "sh", "-c", command)
+    time.sleep(2)  # let the last FIN/RST land
+    docker("stop", "-t", "5", CAPTURE)  # SIGTERM: tcpdump flushes and closes the file
+    docker("rm", CAPTURE)
+    return out_dir / f"{name}.pcap"
+
+
+def zeek_conn_log(pcap: Path) -> Path:
+    work = pcap.with_suffix("")
+    work.mkdir(exist_ok=True)
+    # -C: container NICs offload checksums, so captured ones look wrong.
+    docker("run", "--rm", "-v", f"{pcap.parent}:/lab", "-w", f"/lab/{work.name}",
+           IMAGES["zeek"], "zeek", "-C", "-r", f"/lab/{pcap.name}")
+    conn = work / "conn.log"
+    if not conn.exists():
+        raise SystemExit(f"zeek wrote no conn.log for {pcap.name}")
+    return conn
+
+
+def drift_readout(reference: dict, records: list[dict], score: np.ndarray) -> dict:
+    """PSI against a reference, with the drift job's code (inference.drift), but
+    no minimum row count: lab phases are small."""
+    columns = {name: [r.get(name) for r in records] for name in reference.get("features", {})}
+    columns = {k: v for k, v in columns.items() if all(x is not None for x in v)}
+    per_feature = feature_psi(reference, columns)
+    top = sorted(per_feature.items(), key=lambda kv: -kv[1])
+    return {
+        "max_feature_psi": round(top[0][1], 3) if top else None,
+        f"features_over_{PSI_MAJOR}": sum(1 for _, v in top if v > PSI_MAJOR),
+        "features_scored": len(top),
+        "top_features": {k: round(v, 3) for k, v in top[:6]},
+        "attack_score_psi": round(psi(reference["attack_score"]["proportions"],
+                                      proportions(reference["attack_score"], score)), 3),
+    }
+
+
+def score_phase(conn_log: Path, phase: str, bundle: InferenceBundle) -> tuple[dict, list[dict], np.ndarray]:
+    messages = list(build_messages_from_conn_log(conn_log, f"lab-{phase}", FlowFeatureExtractor()))
+    if not messages:
+        raise SystemExit(f"no flows extracted for phase {phase}")
+    records = [m["features"] for m in messages]
+    proba = bundle.predict_proba(bundle.transform(records))
+    score = bundle.attack_score(proba)
+    kind = bundle.attack_type(proba)
+    alert = score >= bundle.threshold
+    summary = {
+        "flows": len(messages),
+        "alerts": int(alert.sum()),
+        "alert_rate": round(float(alert.mean()), 4),
+        "predicted_type_of_alerts": dict(Counter(bundle.class_names[k] for k, a in zip(kind, alert) if a)),
+        "attack_score_quantiles": {f"p{q}": round(float(np.percentile(score, q)), 4)
+                                   for q in (5, 25, 50, 75, 95, 100)},
+        "argus_state_mix": dict(Counter(r.get("state") for r in records).most_common()),
+    }
+    return summary, records, score
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--version", default="xgb-live-v2.1")
+    ap.add_argument("--keep", action="store_true", help="keep pcaps and Zeek logs under data/lab/")
+    args = ap.parse_args()
+
+    if not shutil.which("docker"):
+        raise SystemExit("docker is not on PATH")
+    bundle_dir = ROOT / "models" / "bundles" / args.version
+    bundle = InferenceBundle.load(bundle_dir)
+    training_ref = json.loads((bundle_dir / "bundle.json").read_text(encoding="utf-8")).get("reference", {})
+    if not training_ref.get("features"):
+        raise SystemExit(f"{args.version} has no drift reference")
+    out_dir = (DATA_DIR / "lab" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")).resolve()
+    out_dir.mkdir(parents=True)
+
+    print("building lab tools image (curl, nmap, tcpdump on alpine)...")
+    subprocess.run(["docker", "build", "-q", "-t", TOOLS_IMAGE, "-"], input=TOOLS_DOCKERFILE,
+                   text=True, check=True, stdout=subprocess.DEVNULL)
+    cleanup()
+    phases: dict[str, tuple[dict, list[dict], np.ndarray]] = {}
+    try:
+        docker("network", "create", NET)
+        docker("run", "-d", "--name", SERVER, "--network", NET, IMAGES["server"], "sh", "-c", SERVER_SETUP)
+        time.sleep(3)
+        for phase, command in PHASES.items():
+            print(f"phase {phase}: capturing...")
+            phases[phase] = score_phase(zeek_conn_log(capture_phase(phase, command, out_dir)), phase, bundle)
+    finally:
+        cleanup()
+
+    _, base_records, base_scores = phases["baseline"]
+    site_ref = site_reference(base_records, base_scores, bundle.categorical, training_ref["features"],
+                              training_ref["attack_score"]["edges"])
+    results = {}
+    for phase, (summary, records, score) in phases.items():
+        summary["drift_vs_training_reference"] = drift_readout(training_ref, records, score)
+        if phase != "baseline":
+            summary["drift_vs_site_baseline"] = drift_readout(site_ref, records, score)
+        results[phase] = summary
+        print(f"{phase}: {json.dumps(summary)}")
+
+    report = {
+        "model_version": bundle.version,
+        "threshold": bundle.threshold,
+        "images": IMAGES,
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "phases": results,
+        "note": "Lab check on one host pair, not an evaluation; see results/EVALUATION.md.",
+    }
+    (RESULTS_DIR / "zeek_lab.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"wrote {RESULTS_DIR / 'zeek_lab.json'}")
+    if not args.keep:
+        shutil.rmtree(out_dir)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

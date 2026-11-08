@@ -127,8 +127,43 @@ on val `mlogloss`, class weights capped at 10x), then:
 L0 adds is within noise at the operating point.
 
 Caveats: one 2015 lab capture; rare classes have tens of test rows; Worms is a
-simulator fingerprint (below). Cross-network generalisation is unmeasured —
-the drift monitor is how it surfaces in production.
+simulator fingerprint (below). Cross-network generalisation is unmeasured on
+labelled data; the Zeek lab below is a first look at it, and it found a
+blind spot.
+
+## Real Zeek, real packets: lab check
+
+`python scripts/zeek_lab.py` (Docker; pinned official `python`, `alpine` and
+`zeek/zeek:9.0.1` images) captures traffic to a web server on a private
+network, runs **real Zeek** on the pcaps, and feeds `conn.log` through the
+sensor's own parser and extractor into the served release
+(`results/zeek_lab.json`). Each phase is its own capture, so labels are known
+by construction: two independent benign windows (a browsing-like mix of
+pages, a 2 MB download and 404s) and an nmap SYN scan of ports 1-1024.
+
+| Phase | Flows | Alerts | Max PSI vs training reference | Max PSI vs site baseline |
+|---|--:|--:|--:|--:|
+| benign (2nd window) | 143 | 0 | 8.4 (20/21 features > 0.25) | 0.64 (3/21) |
+| nmap SYN scan | 1,032 | **0** | 13.0 (20/21) | **16.6** (19/21) |
+
+Two findings, both kept rather than tuned away:
+
+- **The classifier misses a SYN scan entirely** (top score 0.16 vs the
+  0.956 threshold). This is a training-data gap, not an extraction bug:
+  UNSW-NB15's Reconnaissance flows are completed exchanges (median 10
+  packets, 564 bytes, state `FIN`), and of its ~257k rows only 84 have
+  state `RST`, 72 of them labelled Normal. A half-open probe — one SYN, one
+  RST — is a pattern the model has only ever seen as benign. The features
+  themselves are right: the `ct_*` windows saturate at 100 exactly as a
+  scan should drive them.
+- **PSI against the training reference cannot tell benign from hostile on a
+  new network.** Any network is far from the 2015 testbed on nearly every
+  feature, so the benign window alone drifts 20 of 21 features. Against a
+  baseline built from the site's own earlier benign traffic
+  (`inference.drift.site_reference`), benign stays low and the scan is
+  25x higher. The residual benign PSI is mostly the small-sample noise of
+  a 143-flow window (PSI's sampling bias scales with (bins-1)(1/n+1/m)); at
+  daily production volume it is far smaller.
 
 ## v1 Ablation Findings (argmax decision, kept for history)
 
