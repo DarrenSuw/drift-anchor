@@ -1,7 +1,7 @@
 """
 Export a trained ablation level as a serving bundle.
 
-    python -m src.export_bundle --level L6_live --version xgb-live-v2
+    python -m src.export_bundle --level L6_live --version xgb-live-v2.1
 
 Reads (local, gitignored):
     models/levels/<level>.ubj        booster from src.train_select
@@ -149,7 +149,7 @@ def export(level: str, version: str, out_root: Path = MODELS_DIR / "bundles") ->
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--level", help="ablation level (default: the validation-selected deployable)")
-    parser.add_argument("--version", required=True, help="bundle version, e.g. xgb-live-v2")
+    parser.add_argument("--version", required=True, help="bundle version, e.g. xgb-live-v2.1")
     args = parser.parse_args()
     level = args.level or json.loads(EVAL_PATH.read_text())["selected_deployable"]
     out_dir = export(level, args.version)

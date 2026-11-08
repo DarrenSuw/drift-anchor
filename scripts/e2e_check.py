@@ -49,7 +49,7 @@ def tf_output(name: str) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=200)
-    ap.add_argument("--version", default="xgb-live-v2")
+    ap.add_argument("--version", default="xgb-live-v2.1")
     ap.add_argument("--timeout", type=int, default=180, help="seconds to wait for alerts")
     ap.add_argument("--region", default="ap-southeast-1")
     args = ap.parse_args()

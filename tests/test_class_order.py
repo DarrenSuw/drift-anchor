@@ -15,7 +15,7 @@ from sklearn.preprocessing import LabelEncoder
 
 from src.config import ATTACK_CATEGORIES, ENCODER_PATH, MODELS_DIR
 
-BUNDLE_JSON = MODELS_DIR / "bundles" / "xgb-live-v2" / "bundle.json"
+BUNDLE_JSON = MODELS_DIR / "bundles" / "xgb-live-v2.1" / "bundle.json"
 
 
 def test_config_matches_label_encoder_order():
