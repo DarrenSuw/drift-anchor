@@ -13,6 +13,11 @@ output "data_bucket_name" {
   value       = aws_s3_bucket.data.bucket
 }
 
+output "data_bucket_arn" {
+  description = "ARN of the data bucket (prediction log, drift reports, analyst labels)."
+  value       = aws_s3_bucket.data.arn
+}
+
 output "alerts_table_name" {
   description = "DynamoDB alerts table name."
   value       = aws_dynamodb_table.alerts.name

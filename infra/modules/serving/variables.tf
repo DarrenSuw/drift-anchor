@@ -23,6 +23,15 @@ variable "alerts_table_arn" {
   type        = string
 }
 
+variable "data_bucket_name" {
+  description = "Bucket the API writes analyst label records to (labels/)."
+  type        = string
+}
+
+variable "data_bucket_arn" {
+  type = string
+}
+
 variable "scorer_function_name" {
   description = "Scorer Lambda name (error alarm dimension)."
   type        = string
