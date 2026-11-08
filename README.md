@@ -506,6 +506,32 @@ python scripts/site_baseline.py --end YYYY-MM-DD --days 7 --upload   # after a w
 
 ---
 
+## Open problems
+
+What the evidence above says is unsolved, and the experiment each one
+needs. Listed so nobody has to infer them from caveats.
+
+1. **The classifier does not transfer to a new network** (0 of 4,617 lab
+   attack flows). The honest next step is a *leave-one-attack-out* study:
+   generate varied lab traffic across several host pairs, train on
+   UNSW-NB15 plus three attack styles and benign site traffic, and test on
+   the held-out fourth. Training on lab attacks and testing on the same lab
+   would be circular, which is why it is not done here. Expect features
+   that encode the testbed's latency and volume (`sload`, `dload`,
+   `sinpkt`, `dinpkt`) to be the first to go.
+2. **No measured false-positive rate on real benign traffic.** The lab has
+   one benign host pair. The scan test's alpha is a per-walk bound under
+   its model assumptions, and the classifier's 1.09% FPR is on UNSW-NB15.
+   Both need a few days of real, consenting network traffic, scored
+   through the site-baseline workflow.
+3. **Drift on mixed days.** Lab windows are pure attack traffic, so their
+   PSI (8.0-18.4 against the site baseline) is an upper bound. How large an
+   attack must be before it moves a day's PSI past 0.25 is a dilution
+   experiment: mix attack captures into benign baselines at known ratios.
+4. **Cross-dataset evaluation** on a second labelled corpus (e.g. one with
+   raw pcaps, so it can go through Zeek and the same extractor) would put a
+   number on transfer beyond one lab.
+
 ## Repository Layout
 
 ```
