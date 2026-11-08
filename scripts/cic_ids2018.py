@@ -255,12 +255,19 @@ def parse_label_windows(lines, utc_offset: timedelta = CSV_UTC_OFFSET) -> dict[s
 
 
 def zeek(pcap: Path, out_dir: Path) -> Path:
-    out_dir.mkdir(parents=True, exist_ok=True)
+    """Zeek into a temporary directory, renamed to out_dir only on success, so
+    an interrupted or failed run never leaves a partial conn.log that a later
+    fetch would take as finished."""
+    tmp = out_dir.with_name(out_dir.name + ".partial")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
     done = subprocess.run(["docker", "run", "--rm", "-v", f"{pcap.parent.resolve()}:/d",
-                           "-w", f"/d/{out_dir.name}", ZEEK_IMAGE, "zeek", "-C", "-r", f"/d/{pcap.name}"],
+                           "-w", f"/d/{tmp.name}", ZEEK_IMAGE, "zeek", "-C", "-r", f"/d/{pcap.name}"],
                           text=True, capture_output=True)
-    if done.returncode != 0 or not (out_dir / "conn.log").exists():
+    if done.returncode != 0 or not (tmp / "conn.log").exists():
         raise SystemExit(f"zeek failed on {pcap.name}: {done.stderr.strip()[-500:]}")
+    shutil.rmtree(out_dir, ignore_errors=True)
+    tmp.rename(out_dir)
     return out_dir / "conn.log"
 
 
@@ -416,6 +423,14 @@ def load_models(version: str) -> dict:
     cand_dir = ROOT / "models" / "candidates" / "support_floor"
     if (cand_dir / "candidate.json").exists():
         spec = json.loads((cand_dir / "candidate.json").read_text(encoding="utf-8"))
+        # The candidate was trained on one release's encoding and scaling; it
+        # borrows that transform, so it is only scored next to that release.
+        if (spec.get("source_bundle") != release.version
+                or spec.get("source_model_sha256") != release.metadata.get("model_sha256")
+                or spec.get("feature_names") != release.feature_names):
+            print(f"skipping support-floor candidate: built on {spec.get('source_bundle')!r}, "
+                  f"not {release.version!r}", flush=True)
+            return models
         booster = xgb.Booster()
         booster.load_model(str(cand_dir / "model.ubj"))
         cand = dataclasses.replace(release, booster=booster, categorical=spec["categorical"],
@@ -549,9 +564,13 @@ def evaluate(version: str) -> dict:
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "model_version": version,
         "zeek_image": ZEEK_IMAGE,
-        "ground_truth": ("attack iff from the attack's documented attacker (CIC schedule) to that day's victim; "
-                         "label by the CSV window the flow falls in (CSV clock UTC-4, 12-hour hours before 08 "
-                         "read as afternoon); each documented attacker is checked to dominate its window"),
+        "ground_truth": ("attack iff from an attack's documented attacker (published schedule) to that day's "
+                         "victim. Label: the attack whose published window (local time, UTC-4) contains the "
+                         f"flow's start, with {int(WINDOW_SLACK.total_seconds())} s slack either side; a flow "
+                         "from that attacker outside every window takes the nearest window's label (counted in "
+                         "attack_flows_outside_labelled_window). The CSV's labels (clock UTC-4; 12-hour hours "
+                         "before 08 read as afternoon) give ports and are used only to check that each "
+                         "documented attacker dominates its window; both windows are reported per day."),
         "attackers_used": sorted(found_attackers),
         "schedule_source": SCHEDULE_SOURCE,
         "development_day": DEVELOPMENT_DAY,

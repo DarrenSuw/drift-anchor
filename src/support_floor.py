@@ -42,6 +42,7 @@ LEVEL = "L6_live"
 CATEGORICAL = ("proto", "service", "state")
 OUT_PATH = RESULTS_DIR / "support_floor.json"
 CANDIDATE_DIR = MODELS_DIR / "candidates" / "support_floor"
+SOURCE_BUNDLE = "xgb-live-v2.1"  # whose encoding and scaling the training splits carry
 UNKNOWN = -1.0
 
 
@@ -89,7 +90,8 @@ def main() -> None:
         data[s] = (X[cols].to_numpy(np.float32), y)
     (Xtr, ytr), (Xva, yva), (Xte, yte) = data["train"], data["val"], data["test"]
     rare = rare_codes(Xtr, cols)
-    vocab = json.loads((MODELS_DIR / "bundles" / "xgb-live-v2.1" / "bundle.json").read_text())["categorical"]
+    source = json.loads((MODELS_DIR / "bundles" / SOURCE_BUNDLE / "bundle.json").read_text())
+    vocab = source["categorical"]
     masked = describe(rare, vocab, Xtr, ytr, cols)
     print("masking:", [(m["column"], m["value"], m["train_rows"]) for m in masked], flush=True)
 
@@ -105,7 +107,10 @@ def main() -> None:
                     for col, vals in vocab.items()}
     (CANDIDATE_DIR / "candidate.json").write_text(json.dumps({
         "threshold": candidate["threshold"], "feature_names": cols, "categorical": masked_vocab,
-        "class_names": ATTACK_CATEGORIES, "best_iteration": info["best_iteration"]}, indent=2), encoding="utf-8")
+        "class_names": ATTACK_CATEGORIES, "best_iteration": info["best_iteration"],
+        # Scored only next to the release whose transform it was trained in.
+        "source_bundle": SOURCE_BUNDLE, "source_model_sha256": source["metadata"]["model_sha256"]},
+        indent=2), encoding="utf-8")
 
     report = {
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
