@@ -255,7 +255,7 @@ scorer Lambda ── bundle (S3 models/<version>/: model.ubj + bundle.json
    └── attack_score ≥ threshold ─> DynamoDB alerts (idempotent, TreeSHAP) ─> SNS       │
                                      ^           │                                     │
 API Gateway HTTP API (IAM) ─> API Lambda: GET /alerts, GET /alerts/{id}, POST /feedback │
-                                                 │ verdicts                            │
+                                                 │ verdicts ─> S3 labels/ (kept)       │
 EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs training,   │
                                  feedback precision ─> S3 reports/drift/ ─> alarm ────┤
                                                                                        v
@@ -291,6 +291,20 @@ EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs trai
   one row per `flow_id` so a replay cannot skew PSI or the alert rate.
 - **Explanations** — per-flow TreeSHAP on the benign-class margin (features
   pushing the flow *away from benign*), from native XGBoost.
+- **Feedback becomes training data** — every accepted verdict is also written
+  to `s3://<data bucket>/labels/<model_version>/<alert_id>/<feedback_at_ms>.json`:
+  the alert with its raw features, plus the verdict. Verdicts on an alert are
+  strictly ordered (DynamoDB accepts one only if it is newer than the stored
+  one; a stale concurrent one gets a 409), each has its own key, and the
+  export keeps the newest, so an older verdict can never end up as the label. Alerts expire from DynamoDB after 30
+  days and the prediction log after 90; labels are never expired, because
+  analyst verdicts are the only ground truth production yields.
+  `scripts/export_feedback.py` turns them into a training table (raw
+  features, `is_attack`, observed precision per release). These are reviewed
+  alerts only — hard examples at and above the threshold — so they serve
+  fine-tuning and regression checks, not detection-rate or FPR estimates.
+  The smoke test posts a signed verdict on one of its alerts each deploy and
+  checks the label lands with the features that were sent.
 - **Drift** — daily PSI of every served feature and of the attack score
   against the training reference stored in the bundle, plus observed precision
   from analyst feedback over a trailing 7-day window, so a verdict recorded
@@ -349,7 +363,7 @@ real code changes only.
 | CloudWatch | 10 custom metrics, 10 alarms, 3 dashboards, 5 GB logs | 9 metrics per served model version (metered only while published), 5 alarms, 1 dashboard (~18 metrics of 50), 14-day log retention |
 | SNS | 1M publishes, 1,000 emails | alerts + ops alarms |
 | EventBridge Scheduler | 14M invocations / month | 30 |
-| S3 | — (12-month tier only) | ~70 MB model + small logs ≈ $0.002/month; old model versions expire after 30 days, predictions after 90 |
+| S3 | — (12-month tier only) | ~70 MB model + small logs ≈ $0.002/month; old model versions expire after 30 days, predictions after 90; analyst labels (one small JSON per verdict) are kept |
 | API Gateway HTTP API | 12-month tier only | $0 idle; IAM auth + 5 rps throttle |
 
 The budget emails at the **first 1%** ($0.10) of $10 actual spend, then 50%,
@@ -377,6 +391,7 @@ terraform output dashboard_url
 aws lambda invoke --function-name drift-anchor-drift --payload '{"day":"YYYY-MM-DD"}' \
   --cli-binary-format raw-in-base64-out out.json
 awscurl --service execute-api --region ap-southeast-1 "$(terraform output -raw api_url)alerts"
+python scripts/export_feedback.py         # analyst verdicts -> data/feedback/labels.parquet
 ```
 
 ---
@@ -406,7 +421,7 @@ drift-anchor/
 +-- infra/
 |   +-- bootstrap/                   # admin stack: state, budget, OIDC roles, boundary
 |   +-- modules/{ingestion,scoring,serving,monitoring}
-+-- scripts/                         # build_layer, release_model, e2e_check
++-- scripts/                         # build_layer, release_model, e2e_check, export_feedback
 +-- tests/                           # unit, handler, contract, drift, parity tests
 ```
 

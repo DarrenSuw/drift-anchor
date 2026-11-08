@@ -135,6 +135,9 @@ def build_alert(message: dict, bundle: InferenceBundle, proba: np.ndarray,
         "class_probabilities": {c: float(p) for c, p in zip(bundle.class_names, proba)},
         "top_features": bundle.top_contributions(contrib_row, k=TOP_K),
         "explanation_type": "treeshap_per_flow",
+        # Raw features, so an analyst verdict on this alert is a complete
+        # training example on its own (see the API's label record).
+        "features": message["features"],
         "model_version": bundle.version,
         "alert_threshold": bundle.threshold,
         "status": "open",

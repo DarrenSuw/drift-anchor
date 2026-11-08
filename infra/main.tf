@@ -96,6 +96,8 @@ module "serving" {
   lambda_zip_hash            = local.lambda_zip_hash
   alerts_table_name          = module.scoring.alerts_table_name
   alerts_table_arn           = module.scoring.alerts_table_arn
+  data_bucket_name           = module.scoring.data_bucket_name
+  data_bucket_arn            = module.scoring.data_bucket_arn
   scorer_function_name       = module.scoring.scorer_function_name
   dlq_name                   = module.ingestion.dlq_name
   model_version              = var.model_version

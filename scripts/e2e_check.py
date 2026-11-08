@@ -21,6 +21,9 @@ End-to-end check of the deployed pipeline against the offline model.
    score and alert decision the offline model gives it. That log is what
    drift reports read, and it is the only proof a flow that should not
    alert was scored rather than dropped.
+6. Records an analyst verdict on one of the run's alerts through the real,
+   SigV4-signed API, and checks that the durable label record lands in S3
+   with the alert's raw features: the path a retrain's ground truth takes.
 
 Reads queue, table and model location from `terraform output`.
 """
@@ -33,6 +36,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import uuid
 from pathlib import Path
 
@@ -126,6 +131,76 @@ def logged_predictions(s3, bucket: str, since: float, until: float, sensor: str,
                         rows[row["flow_id"]] = row
 
 
+def same_features(stored: dict, sent: dict) -> bool:
+    """Equal up to the 6-decimal rounding the scorer applies before DynamoDB.
+
+    An absolute allowance: round(x, 6) moves any value by at most 5e-7,
+    whatever its size, so a large value that changed by 1 must still fail.
+    """
+    if not isinstance(stored, dict) or stored.keys() != sent.keys():
+        return False
+    for k, want in sent.items():
+        got = stored[k]
+        if isinstance(want, (int, float)) and not isinstance(want, bool):
+            if want != want:  # NaN is stored as null
+                if got is not None:
+                    return False
+            elif not isinstance(got, (int, float)) or abs(got - want) > 1e-6:
+                return False
+        elif got != want:
+            return False
+    return True
+
+
+def post_feedback(api_url: str, region: str, alert_id: str, verdict: str,
+                  note: str) -> tuple[int, dict]:
+    """POST /feedback, SigV4-signed with this machine's (or the CI role's) credentials."""
+    from botocore.auth import SigV4Auth
+    from botocore.awsrequest import AWSRequest
+
+    url = api_url.rstrip("/") + "/feedback"
+    body = json.dumps({"alert_id": alert_id, "verdict": verdict, "note": note})
+    req = AWSRequest(method="POST", url=url, data=body, headers={"Content-Type": "application/json"})
+    SigV4Auth(boto3.Session().get_credentials(), "execute-api", region).add_auth(req)
+    http = urllib.request.Request(url, data=body.encode(), method="POST", headers=dict(req.headers))
+    try:
+        with urllib.request.urlopen(http, timeout=15) as resp:
+            return resp.status, json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+
+
+def check_label_round_trip(s3, bucket: str, api_url: str, region: str, item: dict,
+                           record: dict, deadline: float) -> str | None:
+    """None if a verdict on `item` produces a label record carrying `record`."""
+    # Retried: feedback is idempotent, and right after a deploy the API role's
+    # new permissions may still be propagating.
+    for attempt in range(4):
+        status, triaged = post_feedback(api_url, region, item["alert_id"], "true_positive",
+                                        "e2e label round trip")
+        if status == 200 or status < 500:
+            break
+        time.sleep(5 * (attempt + 1))
+    if status != 200:
+        return f"POST /feedback returned {status}"
+    key = f"labels/{item['model_version']}/{item['alert_id']}/{int(triaged['feedback_at_ms'])}.json"
+    while True:
+        try:
+            label = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+            break
+        except s3.exceptions.NoSuchKey:
+            if time.time() >= deadline:
+                return f"no label record at s3://{bucket}/{key}"
+            time.sleep(2)
+    if label.get("feedback_verdict") != "true_positive":
+        return f"label verdict {label.get('feedback_verdict')!r}"
+    if not same_features(label.get("features"), record):
+        return "label features differ from the flow that was sent"
+    # Synthetic: verified, so remove it — labels/ is meant to hold analysts' verdicts.
+    s3.delete_object(Bucket=bucket, Key=key)
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=200, help="rows from the test split (ignored with --fixture)")
@@ -139,6 +214,7 @@ def main() -> int:
     queue_url = tf_output("sqs_queue_url")
     table_name = tf_output("alerts_table_name")
     data_bucket = tf_output("data_bucket_name")
+    api_url = tf_output("api_url")
     with tempfile.TemporaryDirectory() as cache:
         bundle = load_bundle(args.bundle_source, args.version, args.region, cache)
     records = records_from_fixture(args.fixture) if args.fixture else records_from_test_split(args.n)
@@ -233,12 +309,20 @@ def main() -> int:
             problems.append(f"logged prediction {m['flow_id']}: score {row['attack_score']} "
                             f"alert {row['alert']} vs local {float(s_):.6f}")
     print(f"predictions logged {len(logged)}/{len(messages)}")
+
+    if found:
+        aid = sorted(found)[0]
+        record = next(m["features"] for m in messages if alert_id_for(m["flow_id"], bundle.version) == aid)
+        why = check_label_round_trip(s3, data_bucket, api_url, args.region, found[aid], record,
+                                     time.time() + 30)
+        problems += [f"feedback label: {why}"] if why else []
+        print(f"feedback -> label record: {'ok' if not why else why}")
     if problems:
         print("FAIL")
         for p in problems[:20]:
             print("  " + p)
         return 1
-    print("PASS: cloud alerts, explanations and prediction log match the offline model")
+    print("PASS: alerts, explanations, prediction log and feedback labels match the offline model")
     return 0
 
 
