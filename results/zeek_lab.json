@@ -13,14 +13,21 @@
       "zeek": "zeek/zeek@sha256:524cb0ce29f26a6a954fb9c357a8f92b95812476d8240f0ece26617ace249dd0"
     },
     "tools_image_packages": [
+      "apache2-utils-2.4.69-r0 x86_64 {apache2} (Apache-2.0) [installed]",
       "curl-8.23.0-r0 x86_64 {curl} (curl) [installed]",
+      "hydra-9.6-r1 x86_64 {hydra} (AGPL-3.0-or-later) [installed]",
+      "nikto-2.1.6-r4 x86_64 {nikto} (GPL-2.0-only) [installed]",
       "nmap-7.97-r0 x86_64 {nmap} (custom) [installed]",
+      "nmap-scripts-7.97-r0 x86_64 {nmap} (custom) [installed]",
       "tcpdump-4.99.5-r1 x86_64 {tcpdump} (BSD-3-Clause) [installed]"
+    ],
+    "server_image_packages": [
+      "openssh-server-10.3_p1-r2 x86_64 {openssh} (SSH-OpenSSH) [installed]"
     ],
     "zeek": "zeek version 9.0.1",
     "server_python": "Python 3.12.16"
   },
-  "generated_at": "2026-11-08T04:03:54+00:00",
+  "generated_at": "2026-11-08T04:27:48+00:00",
   "phases": {
     "baseline": {
       "flows": 146,
@@ -29,15 +36,15 @@
       "predicted_type_of_alerts": {},
       "attack_score_quantiles": {
         "p5": 0.0,
-        "p25": 0.0,
+        "p25": 0.0001,
         "p50": 0.0001,
-        "p75": 0.0004,
-        "p95": 0.0091,
+        "p75": 0.0003,
+        "p95": 0.0077,
         "p100": 0.1988
       },
       "argus_state_mix": {
-        "FIN": 127,
-        "CON": 19
+        "FIN": 131,
+        "CON": 15
       },
       "scan_detections": [],
       "drift_vs_training_reference": {
@@ -48,15 +55,15 @@
           "sload": 8.428,
           "service": 8.109,
           "dinpkt": 7.971,
-          "sinpkt": 7.089,
-          "dload": 7.0,
-          "dur": 6.858
+          "sinpkt": 6.997,
+          "dload": 6.967,
+          "dur": 6.928
         },
-        "attack_score_psi": 4.529
+        "attack_score_psi": 4.521
       }
     },
     "benign": {
-      "flows": 144,
+      "flows": 140,
       "alerts": 0,
       "alert_rate": 0.0,
       "predicted_type_of_alerts": {},
@@ -64,13 +71,13 @@
         "p5": 0.0,
         "p25": 0.0001,
         "p50": 0.0001,
-        "p75": 0.0002,
-        "p95": 0.0092,
-        "p100": 0.0185
+        "p75": 0.0003,
+        "p95": 0.0064,
+        "p100": 0.0178
       },
       "argus_state_mix": {
-        "FIN": 123,
-        "CON": 21
+        "FIN": 110,
+        "CON": 30
       },
       "scan_detections": [],
       "drift_vs_training_reference": {
@@ -79,27 +86,27 @@
         "features_scored": 21,
         "top_features": {
           "sload": 8.428,
-          "dinpkt": 7.508,
-          "sinpkt": 7.014,
-          "dload": 6.974,
-          "dur": 6.808,
-          "smean": 5.993
+          "service": 8.109,
+          "dinpkt": 7.971,
+          "sinpkt": 7.006,
+          "dload": 6.976,
+          "dur": 6.702
         },
         "attack_score_psi": 4.574
       },
       "drift_vs_site_baseline": {
-        "max_feature_psi": 0.175,
-        "features_over_0.25": 0,
+        "max_feature_psi": 0.265,
+        "features_over_0.25": 1,
         "features_scored": 21,
         "top_features": {
-          "sload": 0.175,
-          "sinpkt": 0.162,
-          "dur": 0.121,
-          "dbytes": 0.114,
-          "dmean": 0.11,
-          "dinpkt": 0.101
+          "dur": 0.265,
+          "dload": 0.222,
+          "sinpkt": 0.194,
+          "dinpkt": 0.192,
+          "sload": 0.177,
+          "dmean": 0.135
         },
-        "attack_score_psi": 0.029
+        "attack_score_psi": 0.067
       }
     },
     "scan": {
@@ -113,7 +120,7 @@
         "p50": 0.0025,
         "p75": 0.0025,
         "p95": 0.0051,
-        "p100": 0.1462
+        "p100": 0.1533
       },
       "argus_state_mix": {
         "RST": 1027,
@@ -122,8 +129,8 @@
       "scan_detections": [
         {
           "src_ip": "172.18.0.3",
-          "first_contacts": 4,
-          "failed_first_contacts": 4,
+          "first_contacts": 6,
+          "failed_first_contacts": 5,
           "log_likelihood_ratio": 5.5452
         }
       ],
@@ -133,27 +140,169 @@
         "features_scored": 21,
         "top_features": {
           "state": 13.001,
-          "spkts": 11.726,
-          "sload": 7.539,
-          "dur": 7.405,
+          "spkts": 11.687,
+          "dur": 7.481,
           "smean": 7.387,
-          "sinpkt": 7.322
+          "sload": 7.386,
+          "sbytes": 7.319
         },
-        "attack_score_psi": 4.482
+        "attack_score_psi": 4.463
       },
       "drift_vs_site_baseline": {
-        "max_feature_psi": 16.316,
+        "max_feature_psi": 16.509,
         "features_over_0.25": 19,
         "features_scored": 21,
         "top_features": {
-          "spkts": 16.316,
-          "dbytes": 14.74,
-          "dmean": 14.609,
-          "state": 14.582,
-          "dpkts": 14.534,
+          "spkts": 16.509,
+          "state": 14.531,
+          "dbytes": 14.398,
+          "dpkts": 14.366,
+          "dmean": 14.363,
           "service": 13.952
         },
-        "attack_score_psi": 0.076
+        "attack_score_psi": 0.082
+      }
+    },
+    "web_scan": {
+      "flows": 2258,
+      "alerts": 0,
+      "alert_rate": 0.0,
+      "predicted_type_of_alerts": {},
+      "attack_score_quantiles": {
+        "p5": 0.0,
+        "p25": 0.0001,
+        "p50": 0.0001,
+        "p75": 0.0001,
+        "p95": 0.0001,
+        "p100": 0.5936
+      },
+      "argus_state_mix": {
+        "FIN": 2243,
+        "CON": 12,
+        "REQ": 3
+      },
+      "scan_detections": [],
+      "drift_vs_training_reference": {
+        "max_feature_psi": 8.242,
+        "features_over_0.25": 20,
+        "features_scored": 21,
+        "top_features": {
+          "ct_src_dport_ltm": 8.242,
+          "sload": 8.008,
+          "ct_dst_ltm": 7.628,
+          "dur": 7.588,
+          "ct_dst_src_ltm": 7.431,
+          "dinpkt": 7.224
+        },
+        "attack_score_psi": 4.537
+      },
+      "drift_vs_site_baseline": {
+        "max_feature_psi": 7.754,
+        "features_over_0.25": 18,
+        "features_scored": 21,
+        "top_features": {
+          "smean": 7.754,
+          "dload": 4.713,
+          "dbytes": 4.669,
+          "dmean": 4.483,
+          "sbytes": 3.626,
+          "spkts": 3.516
+        },
+        "attack_score_psi": 0.068
+      }
+    },
+    "http_flood": {
+      "flows": 1284,
+      "alerts": 0,
+      "alert_rate": 0.0,
+      "predicted_type_of_alerts": {},
+      "attack_score_quantiles": {
+        "p5": 0.0,
+        "p25": 0.0001,
+        "p50": 0.0001,
+        "p75": 0.0001,
+        "p95": 0.0006,
+        "p100": 0.0245
+      },
+      "argus_state_mix": {
+        "FIN": 1264,
+        "CON": 20
+      },
+      "scan_detections": [],
+      "drift_vs_training_reference": {
+        "max_feature_psi": 7.738,
+        "features_over_0.25": 20,
+        "features_scored": 21,
+        "top_features": {
+          "ct_src_dport_ltm": 7.738,
+          "dmean": 7.414,
+          "ct_dst_ltm": 7.105,
+          "dbytes": 7.034,
+          "ct_dst_src_ltm": 6.913,
+          "dpkts": 6.671
+        },
+        "attack_score_psi": 4.574
+      },
+      "drift_vs_site_baseline": {
+        "max_feature_psi": 8.59,
+        "features_over_0.25": 17,
+        "features_scored": 21,
+        "top_features": {
+          "sbytes": 8.59,
+          "dbytes": 8.439,
+          "sload": 7.715,
+          "sinpkt": 7.714,
+          "smean": 7.438,
+          "dinpkt": 6.903
+        },
+        "attack_score_psi": 0.067
+      }
+    },
+    "ssh_bruteforce": {
+      "flows": 25,
+      "alerts": 0,
+      "alert_rate": 0.0,
+      "predicted_type_of_alerts": {},
+      "attack_score_quantiles": {
+        "p5": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0001,
+        "p95": 0.0008,
+        "p100": 0.0829
+      },
+      "argus_state_mix": {
+        "RST": 18,
+        "FIN": 7
+      },
+      "scan_detections": [],
+      "drift_vs_training_reference": {
+        "max_feature_psi": 7.463,
+        "features_over_0.25": 20,
+        "features_scored": 21,
+        "top_features": {
+          "state": 7.463,
+          "dmean": 7.034,
+          "dbytes": 6.731,
+          "smean": 6.307,
+          "sbytes": 6.242,
+          "sload": 6.136
+        },
+        "attack_score_psi": 4.523
+      },
+      "drift_vs_site_baseline": {
+        "max_feature_psi": 18.419,
+        "features_over_0.25": 19,
+        "features_scored": 21,
+        "top_features": {
+          "service": 18.419,
+          "spkts": 13.763,
+          "smean": 13.149,
+          "dbytes": 12.567,
+          "dmean": 12.386,
+          "dpkts": 9.666
+        },
+        "attack_score_psi": 0.307
       }
     }
   },
