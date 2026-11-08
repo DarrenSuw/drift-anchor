@@ -58,7 +58,8 @@ from inference.drift import psi, site_reference  # noqa: E402
 PSI_ALARM = 0.25            # infra: drift_psi_alarm_threshold; alarm is MaxFeaturePSI > it
 BENIGN_WINDOWS = ("baseline", "benign")
 ATTACK_WINDOW = "scan"
-FRACTIONS = np.unique(np.concatenate([[0.0], np.geomspace(1e-4, 0.5, 80)]))
+# Up to pure attack traffic, so an alarm that only comes on above 50% is still found.
+FRACTIONS = np.unique(np.concatenate([[0.0], np.geomspace(1e-4, 1.0, 90)]))
 DAY_SIZES = (1_000, 10_000, 100_000)
 SIM_FRACTIONS = (0.0, 0.001, 0.003, 0.01, 0.03, 0.1)
 N_SIMS = 200
@@ -103,9 +104,14 @@ def pool_proportions(reference: dict, idx: dict[str, np.ndarray],
     return out
 
 
+def feature_psis(reference: dict, props: dict[str, np.ndarray]) -> dict[str, float]:
+    refs = _refs(reference)
+    return {name: psi(refs[name]["proportions"], p) for name, p in props.items() if name != SCORE}
+
+
 def day_psi(reference: dict, props: dict[str, np.ndarray]) -> dict:
     refs = _refs(reference)
-    per_feature = {name: psi(refs[name]["proportions"], p) for name, p in props.items() if name != SCORE}
+    per_feature = feature_psis(reference, props)
     top = max(per_feature, key=per_feature.get)
     return {"max_feature_psi": per_feature[top], "top_feature": top,
             "attack_score_psi": psi(refs[SCORE]["proportions"], props[SCORE]),
@@ -189,6 +195,7 @@ def comparisons(runs: dict[str, dict]) -> list[dict]:
         for day_name, day_run in runs.items():
             if ref_name != day_name:
                 out.append({"kind": "different_run", "name": f"{ref_name} -> {day_name}",
+                            "ref_run": ref_name, "day_run": day_name,
                             "reference": [r for v in ref_run["windows"].values() for r in v],
                             "day": [r for v in day_run["windows"].values() for r in v],
                             "scan": day_run["scan"],
@@ -227,6 +234,8 @@ def run_comparison(c: dict, scores, rng: np.random.Generator, categorical, train
         "day_benign_flows": len(c["day"]),
         "scan_flows": len(c["scan"]),
         "benign_floor": curve[0],
+        "benign_floor_feature_psi": {k: round(v, 4) for k, v in
+                                     sorted(feature_psis(reference, p_benign).items(), key=lambda kv: -kv[1])},
         "first_alarm_share": share,
         "top_feature_at_first_alarm": crossing["top_feature"] if crossing else None,
         # One full scan of this size trips the alarm only on days smaller than this.
@@ -239,6 +248,39 @@ def run_comparison(c: dict, scores, rng: np.random.Generator, categorical, train
     if "same_http_host" in c:
         out["same_http_host"] = c["same_http_host"]
     return out
+
+
+def with_request_bytes(records: list[dict], delta: int) -> list[dict]:
+    """HTTP flows with `delta` bytes added to what the client sent (sbytes),
+    i.e. the same requests with a Host header that much longer."""
+    out = []
+    for r in records:
+        if r.get("proto") == "tcp" and r.get("service") == "http" and r.get("sbytes", 0) > 0:
+            r = {**r, "sbytes": r["sbytes"] + delta}
+        out.append(r)
+    return out
+
+
+def host_header_control(c: dict, runs: dict[str, dict], categorical, training_ref: dict) -> dict | None:
+    """Two runs with one Host header each, of different lengths: is the
+    cross-run sbytes shift that header? Re-reads sbytes PSI after giving the
+    day's requests the reference run's header length. Only sbytes is
+    adjusted; features derived from it (smean, sload) are left as captured."""
+    ref_hosts, day_hosts = runs[c["ref_run"]]["http_hosts"], runs[c["day_run"]]["http_hosts"]
+    if len(ref_hosts) != 1 or len(day_hosts) != 1 or len(ref_hosts[0]) == len(day_hosts[0]):
+        return None
+    delta = len(ref_hosts[0]) - len(day_hosts[0])
+    reference = site_reference(c["reference"], np.zeros(len(c["reference"])), categorical,
+                               training_ref["features"], training_ref[SCORE]["edges"])
+    if "sbytes" not in reference["features"]:
+        return None
+    ref = reference["features"]["sbytes"]
+
+    def sbytes_psi(day):
+        return psi(ref["proportions"], np.bincount(bin_index(ref, [r["sbytes"] for r in day]),
+                                                   minlength=n_bins(ref)) / len(day))
+    return {"host_length_difference_bytes": delta, "sbytes_psi": sbytes_psi(c["day"]),
+            "sbytes_psi_with_reference_host_length": sbytes_psi(with_request_bytes(c["day"], delta))}
 
 
 # ─── lab data ────────────────────────────────────────────────────────────────
@@ -297,6 +339,10 @@ def main() -> int:
     results = {}
     for c in comparisons(runs):
         r = results[c["name"]] = run_comparison(c, scores, rng, bundle.categorical, training_ref)
+        if c["kind"] == "different_run":
+            control = host_header_control(c, runs, bundle.categorical, training_ref)
+            if control:
+                r["host_header_control"] = control
         print(f"[{c['name']}] {r['kind']} ref {r['reference_flows']} day {r['day_benign_flows']}  "
               f"floor {r['benign_floor']['max_feature_psi']:.3f} ({r['benign_floor']['top_feature']})  "
               f"first alarm at share {r['first_alarm_share']} ({r['top_feature_at_first_alarm']})", flush=True)

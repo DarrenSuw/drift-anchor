@@ -125,3 +125,46 @@ def test_summary_counts_benign_alarms_apart_from_attack_thresholds():
     assert s["benign_day_alone_alarms"] == 1
     assert s["first_alarm_share_range"] == [0.04, 0.04]
     assert s["max_day_flows_one_scan_alarms_range"] == [25_800, 25_800]
+
+
+def test_an_alarm_that_only_comes_on_above_half_attack_traffic_is_found():
+    """Reviewer's case: [0.5, 0.5] baseline and benign day, [0.8, 0.2]
+    attack. PSI is ~0.09 at a 50% mix and ~0.42 at pure attack."""
+    ref = {"features": {"x": {"type": "categorical", "categories": ["a"], "proportions": [0.5, 0.5]}},
+           "attack_score": SCORE_REF}
+    benign = {"x": np.array([0.5, 0.5]), "attack_score": np.array([0.9, 0.1])}
+    attack = {"x": np.array([0.8, 0.2]), "attack_score": np.array([0.9, 0.1])}
+    assert dd.FRACTIONS[-1] == 1.0
+    curve = dd.exact_curve(ref, benign, attack)
+    share = dd.refine_alarm_share(ref, benign, attack, curve)
+    assert share is not None and 0.5 < share < 1.0
+    assert dd.day_psi(ref, dd.mixture(benign, attack, share))["max_feature_psi"] > dd.PSI_ALARM
+
+
+def test_with_request_bytes_shifts_only_http_requests():
+    rows = [{"proto": "tcp", "service": "http", "sbytes": 454.0},
+            {"proto": "tcp", "service": "-", "sbytes": 44.0},
+            {"proto": "udp", "service": "http", "sbytes": 80.0}]
+    out = dd.with_request_bytes(rows, 9)
+    assert [r["sbytes"] for r in out] == [463.0, 44.0, 80.0]
+    assert rows[0]["sbytes"] == 454.0  # input untouched
+
+
+def test_host_header_control_undoes_a_header_length_change():
+    """Same requests, a 9-byte longer Host header: sbytes PSI is large as
+    captured and back to ~0 once the header length is matched."""
+    def http(sb):
+        return {"proto": "tcp", "service": "http", "sbytes": float(sb), "dur": 0.1, "state": "FIN"}
+    # 454 sits in its own bin below the 460 edge; +9 bytes carries it across.
+    base = [http(s) for s in [454] * 60 + [460] * 40]
+    later = [http(s + 9) for s in [454] * 60 + [460] * 40]
+    training_ref = {"features": {"sbytes": {"type": "numeric"}, "dur": {"type": "numeric"}},
+                    "attack_score": {"edges": [0.5]}}
+    runs = {"a": {"http_hosts": ["srv:8080"]}, "b": {"http_hosts": ["srv-479de642:8080"]}}
+    c = {"ref_run": "a", "day_run": "b", "reference": base, "day": later}
+    out = dd.host_header_control(c, runs, {"proto": [], "service": [], "state": []}, training_ref)
+    assert out["host_length_difference_bytes"] == -9
+    assert out["sbytes_psi"] > dd.PSI_ALARM
+    assert out["sbytes_psi_with_reference_host_length"] == pytest.approx(0.0, abs=1e-9)
+    same = {"a": {"http_hosts": ["srv:8080"]}, "b": {"http_hosts": ["srv:8080"]}}
+    assert dd.host_header_control(c, same, {}, training_ref) is None
