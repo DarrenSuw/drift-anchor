@@ -272,9 +272,13 @@ EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs trai
   `scripts/e2e_check.py` asserts the deployed alerts equal offline predictions.
   It runs after **every deploy**: 66 committed flows covering every class
   (`tests/fixtures/smoke_flows.json`) go through the real queue and scorer,
-  and each alert must match — class, calibrated confidence, score and
-  explanation — what the release the stack serves predicts offline. Expected
-  results are computed at run time, so the fixture never goes stale.
+  and each alert must match what the release the stack serves predicts
+  offline: class, calibrated confidence, score, and the top TreeSHAP features
+  with their values (compared by value, so features tied for a place may
+  swap). No other flow may alert, and every flow must appear in the S3
+  prediction log with the offline score — the proof that benign flows were
+  scored, not dropped. Expected results are computed at run time, so the
+  fixture never goes stale.
 - **Decision travels with the model** — threshold and calibration are in
   `bundle.json`, so a model and its operating point can never be mismatched.
   The spec also names its booster's sha256, and the loader refuses any other
@@ -295,7 +299,9 @@ EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs trai
   PSI, which would otherwise look exactly like "no drift". Test traffic
   (`e2e-*` sensors) is left out and counted separately: it comes from the
   training distribution and is half attacks, so it would pull PSI toward
-  zero and precision toward the test sample.
+  zero and precision toward the test sample. The scorer stores its alerts
+  for the smoke check but never notifies on them, and keeps them out of the
+  `AlertRate` / `FlowsScored` metrics the alarm and dashboard read.
 - **Version guard** — the layer's XGBoost must be ≥ the export version (an
   older 3.0.x silently drops the per-class `base_score`; e2e caught it).
 

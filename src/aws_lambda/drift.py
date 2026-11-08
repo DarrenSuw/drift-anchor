@@ -30,6 +30,7 @@ from typing import Any
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from contracts import is_synthetic_sensor
 from inference.drift import feature_psi, proportions, psi
 
 logger = logging.getLogger()
@@ -48,7 +49,6 @@ FEEDBACK_LOOKBACK_DAYS = int(os.environ.get("DRIFT_FEEDBACK_LOOKBACK_DAYS", "7")
 # deploy). It is drawn from the training distribution and half of it is
 # attacks, so counting it would pull PSI toward zero and the alert rate and
 # precision toward whatever the test sample happens to contain.
-SYNTHETIC_SENSOR_PREFIX = os.environ.get("DRIFT_SYNTHETIC_SENSOR_PREFIX", "e2e-")
 PSI_MAJOR = 0.25
 
 s3 = boto3.client("s3")
@@ -58,10 +58,6 @@ ddb = boto3.resource("dynamodb")
 def load_spec() -> dict:
     obj = s3.get_object(Bucket=MODEL_BUCKET, Key=f"{MODEL_PREFIX.strip('/')}/bundle.json")
     return json.loads(obj["Body"].read())
-
-
-def is_synthetic(sensor_id: Any) -> bool:
-    return bool(SYNTHETIC_SENSOR_PREFIX) and str(sensor_id or "").startswith(SYNTHETIC_SENSOR_PREFIX)
 
 
 def read_predictions(day: str, version: str) -> tuple[list[dict], int]:
@@ -83,7 +79,7 @@ def read_predictions(day: str, version: str) -> tuple[list[dict], int]:
                 row = json.loads(line)
                 if row.get("model_version") != version or "attack_score" not in row:
                     continue
-                if is_synthetic(row.get("sensor_id")):
+                if is_synthetic_sensor(row.get("sensor_id")):
                     synthetic += 1
                     continue
                 flow_id = row.get("flow_id")
@@ -121,7 +117,7 @@ def feedback_summary(day: str, version: str, lookback_days: int | None = None) -
             for item in page.get("Items", []):
                 if item.get("model_version") != version:
                     continue
-                if is_synthetic(item.get("sensor_id")):
+                if is_synthetic_sensor(item.get("sensor_id")):
                     synthetic += 1
                     continue
                 alerts += 1

@@ -191,3 +191,31 @@ def test_metrics_report_alert_rate(aws, capsys):
     scorer.lambda_handler({"Records": records}, None)
     emf = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert emf["AlertRate"] == 0.5 and emf["FlowsScored"] == 2
+
+
+def test_synthetic_alert_is_stored_but_not_notified_or_counted(aws, capsys):
+    """The post-deploy smoke test sends attacks under an e2e- sensor on every
+    deploy: its alerts must exist for the check, but must not page anyone or
+    move the alert-rate metric that the alarm and dashboard read."""
+    table, sns, s3 = aws
+    test_attack = build_flow_message(
+        {"uid": "S1", "ts": 1791226826.5, "proto": "tcp"}, raw_features(0.35), sensor_id="e2e-ab12")
+    records = [_record("t", test_attack), _record("n", _msg("C1", 0.65))]
+    out = scorer.lambda_handler({"Records": records}, None)
+    assert out == {"batchItemFailures": []}
+    table.put_item.assert_called_once()  # the smoke check reads this alert
+    sns.publish.assert_not_called()
+    rows = [json.loads(line) for line in
+            gzip.decompress(s3.put_object.call_args.kwargs["Body"]).decode().splitlines()]
+    assert len(rows) == 2  # both are still in the prediction log
+    emf = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert emf["FlowsScored"] == 1 and emf["AlertRate"] == 0.0
+    assert emf["AlertsWritten"] == 0 and emf["SyntheticFlows"] == 1
+
+
+def test_synthetic_only_batch_emits_no_alert_rate(aws, capsys):
+    test_attack = build_flow_message(
+        {"uid": "S1", "ts": 1791226826.5, "proto": "tcp"}, raw_features(0.35), sensor_id="e2e-ab12")
+    scorer.lambda_handler({"Records": [_record("t", test_attack)]}, None)
+    emf = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert "AlertRate" not in emf and emf["FlowsScored"] == 0 and emf["SyntheticFlows"] == 1
