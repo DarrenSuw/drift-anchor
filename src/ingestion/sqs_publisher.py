@@ -33,6 +33,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.ingestion.feature_extractor import FlowFeatureExtractor  # noqa: E402
+from src.ingestion.scan_detector import ThresholdRandomWalk  # noqa: E402
 from src.ingestion.zeek_parser import build_messages_from_conn_log  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -274,6 +275,7 @@ def run_pipeline(
     conn_log_path: str | Path,
     extractor:  FlowFeatureExtractor | None = None,
     publisher:  SQSPublisher         | None = None,
+    scan_detector: ThresholdRandomWalk | None = None,
 ) -> PublishResult:
     """
     Full pipeline: parse conn.log → extract features → publish.
@@ -287,6 +289,9 @@ def run_pipeline(
         instance if None.
     publisher : SQSPublisher or None
         Pre-initialised publisher. Creates a new one (reads env vars) if None.
+    scan_detector : ThresholdRandomWalk or None
+        Per-source scan test (carries state across files, like the extractor).
+        Creates a fresh instance if None.
 
     Returns
     -------
@@ -302,13 +307,16 @@ def run_pipeline(
 
     if publisher is None:
         publisher = SQSPublisher()
+    if scan_detector is None:
+        scan_detector = ThresholdRandomWalk()
 
     sensor_id = _env("DRIFT_ANCHOR_SENSOR_ID", "local")
     result = PublishResult()
     n_extracted = 0
     chunk: list[dict] = []
     # Stream in chunks so large logs are never fully held in memory.
-    for message in build_messages_from_conn_log(conn_log_path, sensor_id, extractor=extractor):
+    for message in build_messages_from_conn_log(conn_log_path, sensor_id, extractor=extractor,
+                                                scan_detector=scan_detector):
         chunk.append(message)
         n_extracted += 1
         if len(chunk) >= 500:

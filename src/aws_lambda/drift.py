@@ -132,6 +132,9 @@ def feedback_summary(day: str, version: str, lookback_days: int | None = None) -
     days = _days_ending(day, max(FEEDBACK_LOOKBACK_DAYS if lookback_days is None else lookback_days, 1))
     counts = {"true_positive": 0, "false_positive": 0}
     alerts = synthetic = 0
+    # Precision is the model's; alerts from sensor-side detectors (scan test)
+    # are counted on their own so they can neither inflate nor dilute it.
+    by_detector: dict[str, dict[str, int]] = {}
     table = ddb.Table(ALERTS_TABLE)
     for d in days:
         kwargs: dict[str, Any] = {"IndexName": "by-day", "KeyConditionExpression": Key("day").eq(d)}
@@ -143,8 +146,15 @@ def feedback_summary(day: str, version: str, lookback_days: int | None = None) -
                 if is_synthetic_sensor(item.get("sensor_id")):
                     synthetic += 1
                     continue
-                alerts += 1
                 verdict = item.get("feedback_verdict")
+                detector = item.get("detector") or "model"
+                if detector != "model":
+                    d = by_detector.setdefault(detector, {"alerts": 0, "true_positive": 0, "false_positive": 0})
+                    d["alerts"] += 1
+                    if verdict in counts:
+                        d[verdict] += 1
+                    continue
+                alerts += 1
                 if verdict in counts:
                     counts[verdict] += 1
             if "LastEvaluatedKey" not in page:
@@ -153,7 +163,8 @@ def feedback_summary(day: str, version: str, lookback_days: int | None = None) -
     reviewed = counts["true_positive"] + counts["false_positive"]
     return {"window_days": len(days), "window_start": days[0], "window_end": days[-1],
             "alerts": alerts, "synthetic_alerts_excluded": synthetic, "reviewed": reviewed, **counts,
-            "observed_precision": counts["true_positive"] / reviewed if reviewed else None}
+            "observed_precision": counts["true_positive"] / reviewed if reviewed else None,
+            "detector_alerts": by_detector}
 
 
 def psi_against(reference: dict, rows: list[dict]) -> dict:

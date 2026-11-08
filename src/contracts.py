@@ -17,8 +17,14 @@ sensor (where the stateful ct_* windows live) and consumed by the scorer:
       "dst_ip": "10.0.0.100", "dst_port": 22,
       "proto":             "tcp",
       "extractor_version": "zeek-conn/v2",
-      "features":          { <39 raw BASELINE_FEATURES values> }
+      "features":          { <39 raw BASELINE_FEATURES values> },
+      "detections":        [ {"detector": "trw_scan", ...} ]   # optional
     }
+
+`detections` (optional, added without a schema bump: older messages simply
+lack it) carries verdicts of stateful sensor-side detectors that see a
+source across flows, which a per-flow model cannot. It is present only on
+the flow where a detector fired; see src/ingestion/scan_detector.py.
 
 Feature values are RAW (unencoded, unscaled) exactly as FlowFeatureExtractor
 emits them; the scorer's inference bundle applies training transforms.
@@ -70,9 +76,10 @@ def build_flow_message(
     zeek_row: Mapping[str, Any],
     features: Mapping[str, Any],
     sensor_id: str,
+    detections: list[dict] | None = None,
 ) -> dict[str, Any]:
     """Wrap one extracted feature dict with the identity of its connection."""
-    return {
+    message = {
         "schema": FLOW_FEATURES_V1,
         "flow_id": make_flow_id(sensor_id, zeek_row),
         "sensor_id": sensor_id,
@@ -85,6 +92,9 @@ def build_flow_message(
         "extractor_version": EXTRACTOR_VERSION,
         "features": dict(features),
     }
+    if detections:
+        message["detections"] = list(detections)
+    return message
 
 
 def validate_flow_message(message: Any) -> dict[str, Any]:
@@ -100,4 +110,9 @@ def validate_flow_message(message: Any) -> dict[str, Any]:
         raise ContractError("empty flow_id")
     if not math.isfinite(float(message["ts"])):
         raise ContractError("non-finite ts")
+    detections = message.get("detections", [])
+    if not isinstance(detections, list) or not all(
+            isinstance(d, dict) and isinstance(d.get("detector"), str) and d["detector"]
+            for d in detections):
+        raise ContractError("detections must be a list of objects with a 'detector' name")
     return message
