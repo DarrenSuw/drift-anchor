@@ -1,0 +1,140 @@
+{
+  "created_at": "2026-11-08T21:27:46+00:00",
+  "rule": "categorical values with fewer than 100 training rows are treated as unknown (-1)",
+  "min_support": 100,
+  "masked_values": [
+    {
+      "column": "proto",
+      "value": "icmp",
+      "train_rows": 7,
+      "train_attack_share": 0.0
+    },
+    {
+      "column": "proto",
+      "value": "igmp",
+      "train_rows": 34,
+      "train_attack_share": 0.0
+    },
+    {
+      "column": "proto",
+      "value": "ospf",
+      "train_rows": 59,
+      "train_attack_share": 0.03389830508474576
+    },
+    {
+      "column": "proto",
+      "value": "rtp",
+      "train_rows": 1,
+      "train_attack_share": 0.0
+    },
+    {
+      "column": "service",
+      "value": "dhcp",
+      "train_rows": 18,
+      "train_attack_share": 1.0
+    },
+    {
+      "column": "service",
+      "value": "irc",
+      "train_rows": 18,
+      "train_attack_share": 1.0
+    },
+    {
+      "column": "service",
+      "value": "radius",
+      "train_rows": 12,
+      "train_attack_share": 0.75
+    },
+    {
+      "column": "service",
+      "value": "snmp",
+      "train_rows": 40,
+      "train_attack_share": 0.975
+    },
+    {
+      "column": "service",
+      "value": "ssl",
+      "train_rows": 63,
+      "train_attack_share": 1.0
+    },
+    {
+      "column": "state",
+      "value": "ACC",
+      "train_rows": 3,
+      "train_attack_share": 0.6666666666666666
+    },
+    {
+      "column": "state",
+      "value": "CLO",
+      "train_rows": 1,
+      "train_attack_share": 1.0
+    },
+    {
+      "column": "state",
+      "value": "ECO",
+      "train_rows": 6,
+      "train_attack_share": 0.0
+    },
+    {
+      "column": "state",
+      "value": "PAR",
+      "train_rows": 1,
+      "train_attack_share": 0.0
+    },
+    {
+      "column": "state",
+      "value": "RST",
+      "train_rows": 57,
+      "train_attack_share": 0.17543859649122806
+    }
+  ],
+  "candidate": {
+    "best_iteration": 2163,
+    "threshold": 0.9553950428962708,
+    "val": {
+      "threshold": 0.9553950428962708,
+      "detection_rate": 0.7712841253791709,
+      "fpr": 0.009924976555173493,
+      "alerts_per_1m_benign": 9924.976555173493,
+      "precision": 0.9836234687298517
+    },
+    "test": {
+      "threshold": 0.9553950428962708,
+      "detection_rate": 0.7767441860465116,
+      "fpr": 0.011409815567364801,
+      "alerts_per_1m_benign": 11409.815567364802,
+      "precision": 0.9813490035769035,
+      "detection_rate_95ci": [
+        0.768457972940779,
+        0.7847929458056299
+      ],
+      "auroc": 0.9816789032277843,
+      "average_precision": 0.9775286570119122
+    }
+  },
+  "deployed_config": {
+    "threshold": 0.9563865065574646,
+    "val": {
+      "threshold": 0.9563865065574646,
+      "detection_rate": 0.7716885743174924,
+      "fpr": 0.009924976555173493,
+      "alerts_per_1m_benign": 9924.976555173493,
+      "precision": 0.9836319113287795
+    },
+    "test": {
+      "threshold": 0.9563865065574646,
+      "detection_rate": 0.7754297269969667,
+      "fpr": 0.011097217880587684,
+      "alerts_per_1m_benign": 11097.217880587685,
+      "precision": 0.9818205095378313,
+      "detection_rate_95ci": [
+        0.7673287038987602,
+        0.7833088912047276
+      ],
+      "auroc": 0.9817893949733406,
+      "average_precision": 0.9776667160176973
+    }
+  },
+  "delta_test_detection": 0.0013144590495449693,
+  "delta_test_fpr": 0.00031259768677711734
+}
