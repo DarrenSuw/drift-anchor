@@ -30,8 +30,10 @@ server and scored the captures with the served release: **0 alerts across
 4,617 attack flows.** The test-split numbers above describe UNSW-NB15, not a
 new network. That result shaped the deployment rather than being hidden:
 drift is measured against the site's own baseline (benign 0.20 PSI, every
-attack window 8.0-18.4), and a per-source sequential scan test on the
-sensor raises its own alerts (it caught the scan the model missed).
+attack window 8.0-18.4, though diluted into an ordinary day a full port
+scan stays under the alarm, [measured](#drift-on-mixed-days)), and a
+per-source sequential scan test on the sensor raises its own alerts (it
+caught the scan the model missed).
 
 **Nor does it reliably catch attack families it never trained on.**
 Holding each of the nine families out of training in turn
@@ -248,9 +250,9 @@ that produced it.
   baseline of the site's own earlier benign traffic
   (`inference.drift.site_reference`, what the drift job now uses), benign
   reads 0.20 while every attack window reads
-  8.0-18.4. Caveat: these windows are pure attack
-  traffic; in a real day mixed with benign traffic the shift is diluted, so
-  this is an upper bound on how loudly drift would speak. The benign
+  8.0-18.4. These windows are pure attack traffic, an upper bound:
+  mixed into a benign day, one full scan trips the alarm only on days
+  under ~30k flows ([measured below](#drift-on-mixed-days)). The benign
   residual is mostly small-sample noise at ~146 flows (PSI's sampling
   bias scales with (bins-1)(1/n+1/m); across runs it read 0.17-1.09).
 - **The SSH phase is a full brute force on purpose.** OpenSSH >= 9.8
@@ -292,6 +294,71 @@ overall. A busy client with a 20% failure rate never triggers it in the
 tests (`tests/test_scan_detector.py`). A slow scan that mixes in
 successful contacts, or one spread across many sources, is outside what it
 catches.
+
+## Drift on mixed days
+
+The lab's attack windows are pure attack traffic, so their PSI is an upper
+bound. A real day mixes an attack into benign traffic. `python
+scripts/drift_dilution.py` measures how much that dilutes the shift, from
+the conn.logs the lab already captured (no new traffic). Each comparison
+builds a site baseline exactly as `scripts/site_baseline.py` does, mixes the
+nmap SYN scan (1,032 flows) into a benign day at a known share, and applies
+the drift job's own rule: alarm when the day's largest per-feature PSI
+exceeds 0.25. Binned proportions are linear in the mix, so the curve is
+exact for a large day; simulated days of 1k-100k flows add sampling noise.
+Results: [`results/drift_dilution.json`](results/drift_dilution.json).
+
+**Same workload, later window** (one run's two benign windows, each as the
+other's baseline), where the benign day alone stays under the alarm
+(benign PSI 0.16-0.18):
+
+| Scan share of the day | Alarm, 1k-flow days | 10k-flow days | 100k-flow days |
+|---|--:|--:|--:|
+| 0% | 0-2% | 0% | 0% |
+| 1% | 0-1% | 0% | 0% |
+| 3% | 27-32% | 0-1% | 0% |
+| 10% | 100% | 100% | 100% |
+
+The alarm comes on at **3.5% scan traffic** (first on
+`dmean`), so one full 1,024-port scan trips it only on a day of
+fewer than **~30k flows**. A pure scan window reads PSI
+14.6-16.6; diluted to 1% of a day it barely moves the reading. The
+attack-score PSI stays at 0.05 even for pure scan traffic, because the
+model scores the scan as Normal (above).
+
+**A benign change to the workload alone fires the alarm.** With one run's
+benign traffic as the baseline for another's, all
+12 comparisons alarm with no attack at all
+(PSI 0.27-5.96). Part of that is the benign script's random request
+mix, which reaches 0.64 even between two windows of one run. One cause is
+isolated, though: two runs share the script, but per-run container names
+made the server's HTTP Host header 9 bytes longer (`da-lab-server` became
+`da-lab-server-479de642`). Between them `sbytes` reads 0.16 and
+1.98, depending on which run's quantile edges are used, against
+0.01-0.06 between windows of one run. Giving the requests the other run's header
+length brings it back to 0.03. So a 9-byte change to every request
+can cross the alarm on its own (on `sbytes`, and on `smean`, which derives
+from it). In a uniform workload, byte counts take a few exact values;
+quantile bins put each value's whole mass in one bin, so a few bytes move
+it across an edge at once.
+
+**What it means for the deployment:**
+
+- Drift is a model-health signal, not an attack detector. It would not
+  notice a port scan inside an ordinary day, which is why scans have their
+  own detector on the sensor.
+- Rebuild the site baseline after any deliberate workload change: new
+  services, hostnames, clients, software updates.
+- Calibrate the 0.25 alarm on the site's own benign day-to-day PSI before
+  the alarm pages anyone (open problem 2).
+
+**Limits.** These baselines are small: 141-147 flows, far under the 1,000
+rows `scripts/site_baseline.py` requires. At that size the benign reading
+is mostly sampling noise (0.16-0.64 for the same workload; two of four
+same-workload days alarm with no attack). One host pair, one attack type
+and a toy benign mix. Each flow keeps the features it was captured with;
+interleaving the scan into benign traffic would also shift the `ct_*`
+windows of benign flows next to it.
 
 ## v1 Ablation Findings (argmax decision, kept for history)
 
@@ -589,10 +656,12 @@ needs. Listed so nobody has to infer them from caveats.
    its model assumptions, and the classifier's 1.09% FPR is on UNSW-NB15.
    Both need a few days of real, consenting network traffic, scored
    through the site-baseline workflow.
-3. **Drift on mixed days.** Lab windows are pure attack traffic, so their
-   PSI (8.0-18.4 against the site baseline) is an upper bound. How large an
-   attack must be before it moves a day's PSI past 0.25 is a dilution
-   experiment: mix attack captures into benign baselines at known ratios.
+3. **The drift alarm is not calibrated to a site.** Mixed-day dilution is
+   now measured ([above](#drift-on-mixed-days)): a full port scan needs
+   ~3.5% of a day to trip the 0.25 alarm, while a 9-byte longer Host
+   header on every benign request trips it on one feature. A threshold set from the site's own
+   benign day-to-day PSI, over baselines of thousands of flows, needs the
+   real traffic of item 2.
 4. **Cross-dataset evaluation** on a second labelled corpus (e.g. one with
    raw pcaps, so it can go through Zeek and the same extractor) would put a
    number on transfer beyond one lab.
@@ -624,7 +693,7 @@ drift-anchor/
 |   +-- bootstrap/                   # admin stack: state, budget, OIDC roles, boundary
 |   +-- modules/{ingestion,scoring,serving,monitoring}
 +-- scripts/                         # build_layer, release_model, e2e_check, export_feedback,
-|                                    # site_baseline, zeek_lab
+|                                    # site_baseline, zeek_lab, drift_dilution
 +-- tests/                           # unit, handler, contract, drift, parity tests
 ```
 
@@ -637,6 +706,7 @@ python -m src.preprocess                 # encode + scale (fit on train only)
 python -m src.train_select               # ~10 min on CPU: all levels, honest selection
 python -m src.report_eval                # results/EVALUATION.md
 python -m src.leave_one_out              # ~15 min: results/leave_one_out.json
+python scripts/drift_dilution.py         # needs lab captures in data/lab (zeek_lab.py --keep)
 python -m pytest -q                      # parity tests run when artifacts exist
 ```
 
