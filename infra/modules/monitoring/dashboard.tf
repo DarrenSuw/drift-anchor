@@ -116,7 +116,7 @@ locals {
     {
       type = "metric", x = 0, y = 17, width = 24, height = 6
       properties = {
-        title  = "Daily drift vs training (PSI)"
+        title  = "Daily drift vs site baseline (PSI)"
         region = var.aws_region, view = "timeSeries", stat = "Maximum", period = 86400
         metrics = [
           concat([local.ns, "MaxFeaturePSI"], local.dim),
