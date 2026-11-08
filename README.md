@@ -27,10 +27,10 @@ The paper-style L0 number is not worth the train/serve skew. Full report:
 benchmark ([below](#real-zeek-real-packets-lab-benchmark)) ran four attack
 tools (nmap SYN scan, nikto, an HTTP flood, SSH brute force) against a
 server and scored the captures with the served release: **0 alerts across
-4,599 attack flows.** The test-split numbers above describe UNSW-NB15, not a
+4,617 attack flows.** The test-split numbers above describe UNSW-NB15, not a
 new network. That result shaped the deployment rather than being hidden:
-drift is measured against the site's own baseline (benign 0.27 PSI, every
-attack window 7.8-18.4), and a per-source sequential scan test on the
+drift is measured against the site's own baseline (benign 0.20 PSI, every
+attack window 8.0-18.4), and a per-source sequential scan test on the
 sensor raises its own alerts (it caught the scan the model missed).
 
 ---
@@ -150,21 +150,23 @@ a private Docker network from fresh client containers, captures the
 server's traffic with tcpdump, runs **real Zeek** (`zeek/zeek:9.0.1`) on
 the pcaps, and feeds `conn.log` through the sensor's own parser, extractor
 and scan test into the served release. Every phase is its own capture, so
-labels are known by construction. The report (`results/zeek_lab.json`)
-records the image digests and tool versions that produced it.
+labels are known by construction, and a phase only counts if its tool
+reports that the attack completed (that line is kept as evidence). The
+report (`results/zeek_lab.json`) records the image digests and tool versions
+that produced it.
 
 | Phase | Flows | Model alerts | Top model score (threshold 0.956) | Max PSI vs site baseline | Scan-test detections |
 |---|--:|--:|--:|--:|--:|
-| benign (2nd window) | 140 | 0 | 0.02 | 0.27 (1/21) | 0 |
-| nmap SYN scan (ports 1-1024) | 1,032 | **0** | 0.15 | 16.51 (19/21) | 1 |
-| nikto web vulnerability scan | 2,258 | **0** | 0.59 | 7.75 (18/21) | 0 |
-| HTTP flood (ab, 2,000 req, c=50) | 1,284 | **0** | 0.02 | 8.59 (17/21) | 0 |
-| SSH brute force (hydra, 120 guesses) | 25 | **0** | 0.08 | 18.42 (19/21) | 0 |
+| benign (2nd window) | 146 | 0 | 0.14 | 0.20 (0/21) | 0 |
+| nmap SYN scan (ports 1-1024) | 1,032 | **0** | 0.15 | 14.88 (19/21) | 1 |
+| nikto web vulnerability scan | 2,278 | **0** | 0.61 | 8.02 (18/21) | 0 |
+| HTTP flood (ab, 2,000 req, c=50) | 1,280 | **0** | 0.40 | 9.00 (18/21) | 0 |
+| SSH brute force (hydra, 120 guesses) | 27 | **0** | 0.26 | 18.38 (19/21) | 0 |
 
 **What it shows, unvarnished:**
 
 - **The classifier alerted on none of the four attack styles**
-  (0 of 4,599 attack flows). Its 77.6% test-split detection
+  (0 of 4,617 attack flows). Its 77.6% test-split detection
   does not carry over to real Zeek traffic from another network. The
   clearest case is the SYN scan, and the cause there is the training data,
   not extraction: UNSW-NB15's Reconnaissance flows are completed exchanges
@@ -180,12 +182,17 @@ records the image digests and tool versions that produced it.
   8.4 with 20 of 21 features over 0.25. Against a
   baseline of the site's own earlier benign traffic
   (`inference.drift.site_reference`, what the drift job now uses), benign
-  reads 0.27 while every attack window reads
-  7.8-18.4. Caveat: these windows are pure attack
+  reads 0.20 while every attack window reads
+  8.0-18.4. Caveat: these windows are pure attack
   traffic; in a real day mixed with benign traffic the shift is diluted, so
   this is an upper bound on how loudly drift would speak. The benign
-  residual is mostly small-sample noise at ~140 flows (PSI's sampling
-  bias scales with (bins-1)(1/n+1/m); across runs it read 0.18-0.64).
+  residual is mostly small-sample noise at ~146 flows (PSI's sampling
+  bias scales with (bins-1)(1/n+1/m); across runs it read 0.17-1.09).
+- **The SSH phase is a full brute force on purpose.** OpenSSH >= 9.8
+  refuses a source after repeated failed logins (`PerSourcePenalties`); it
+  cut hydra off a third of the way through on the first run. The lab turns
+  it off so the capture is the attack the report names, and each phase
+  only counts if its tool reports the attack completed.
 - **The scan test catches what the model cannot** — see below — and only
   the scan: web scanning, flooding and password guessing complete their
   TCP handshakes, so a handshake-failure test rightly says nothing.
@@ -204,9 +211,11 @@ scan is a property of a *source* across flows, so the sensor runs a
 to a new (host, port) either completes the TCP handshake or fails, and
 Wald's sequential test moves a likelihood ratio between "benign"
 (P(success) = 0.8) and "scanner" (0.2) until it crosses beta/alpha = 99
-(alpha 0.01, beta 0.99, the paper's defaults: four failed first contacts in
-a row). In the lab it flags the nmap source exactly once, after its 4th
-probe. The detection rides on the triggering flow's message
+(alpha 0.01, beta 0.99, the paper's defaults: from a fresh walk, four
+failed first contacts in a row). In this run it flagged the nmap source
+exactly once, after its first 4 contacts, all failed. (Zeek writes
+conn.log rows as connections end, so in other runs the one successful
+contact, to the open port, landed early and it took 6 contacts, 5 failed.) The detection rides on the triggering flow's message
 (`detections`, an optional contract field) and becomes its own alert
 (`detector: trw_scan`, the walk as evidence, no borrowed model
 explanation); drift reports keep the model's precision apart from the

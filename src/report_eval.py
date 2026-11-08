@@ -115,7 +115,7 @@ def render(report: dict) -> str:
         "- UNSW-NB15 is one lab capture (2015). Nothing here measures performance on other networks. "
         "A real-Zeek lab benchmark (`scripts/zeek_lab.py`, `results/zeek_lab.json`) ran an nmap SYN "
         "scan, nikto, an HTTP flood and SSH brute force through the served release: 0 alerts across "
-        "4,599 attack flows. These test-split numbers do not transfer to that network; PSI against "
+        "4,617 attack flows. These test-split numbers do not transfer to that network; PSI against "
         "this training reference also flags any new network, benign or not, so drift is measured "
         "against the site's own baseline.",
         "- Rare classes are tiny (Worms, Backdoor, Analysis: tens of test rows); their F1 is noisy "
