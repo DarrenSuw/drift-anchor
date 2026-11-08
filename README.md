@@ -10,7 +10,7 @@ stay inside the AWS always-free tier.
 
 | | Value |
 |---|---|
-| Served model | `L6_live` — 21 Zeek-reproducible features |
+| Served model | `L6_live` — 21 Zeek-reproducible features (release `xgb-live-v2.1`) |
 | Detection rate at the deployed threshold | **77.6%** (95% CI 76.7–78.4%) |
 | Benign false-positive rate (target 1% on val) | **1.09%** → 10,941 alerts per 1M benign flows |
 | Same model at 0.1% FPR target | 59.4% detection, 1,485 alerts per 1M benign flows |
@@ -339,8 +339,8 @@ cd infra/bootstrap && terraform init && terraform apply   # owner_email in terra
 # model release
 python scripts/build_layer.py --publish --s3-bucket <model bucket>   # only when deps change
 python -m src.train_select && python -m src.report_eval
-python -m src.export_bundle --version xgb-live-v2
-python scripts/release_model.py --version xgb-live-v2
+python -m src.export_bundle --version xgb-live-v2.1
+python scripts/release_model.py --version xgb-live-v2.1
 
 # app stack (normally CI on merge to main)
 cd infra && terraform init && terraform apply
