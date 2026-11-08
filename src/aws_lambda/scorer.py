@@ -5,8 +5,14 @@ Flow per invocation (one SQS batch):
   1. Parse + validate every record against the contract.
   2. Transform all valid records with the inference bundle (training-exact
      encoding/scaling) and predict the whole batch in one DMatrix.
-  3. Alert when attack_score = 1 - P(Normal) reaches the bundle's threshold
-     (chosen on validation data for a target benign FPR): compute per-flow
+  3. Alert when attack_score = 1 - P(Normal) reaches the threshold: the
+     sensor's own, if the operator has set one from days of its traffic they
+     vouch for (scripts/sensor_thresholds.py ->
+     s3://DATA_BUCKET/references/<version>/thresholds.json), else the
+     bundle's (chosen on validation data for a target benign FPR). Benign
+     traffic differs by sensor: on CSE-CIC-IDS2018 the release's one
+     threshold false-alarms on 6.7% of ordinary hosts' flows, a per-sensor
+     one on 0.9% (results/cic_site_adaptation.json). Compute per-flow
      TreeSHAP contributions, write an idempotent alert (alert_id derived from
      flow_id + model version, conditional put), then notify SNS.
      A message may also carry `detections` from stateful sensor-side
@@ -56,6 +62,12 @@ ALERTS_TABLE = os.environ.get("ALERTS_TABLE", "drift-anchor-alerts")
 DATA_BUCKET = os.environ.get("DATA_BUCKET", "")
 SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN", "")
 ALERT_TTL_DAYS = int(os.environ.get("ALERT_TTL_DAYS", "30"))
+# How long a warm container trusts its copy of the per-sensor thresholds, so
+# an operator's upload takes effect within minutes, without a redeploy.
+THRESHOLDS_TTL_S = float(os.environ.get("THRESHOLDS_TTL_S", "300"))
+# Decimals of attack_score in the prediction log. Thresholds derived from the
+# log (scripts/sensor_thresholds.py) account for this rounding.
+SCORE_DECIMALS = 6
 TOP_K = 5
 
 s3 = boto3.client("s3")
@@ -63,6 +75,8 @@ sns = boto3.client("sns")
 ddb = boto3.resource("dynamodb")
 
 _bundle: InferenceBundle | None = None
+_thresholds: dict[str, float] | None = None
+_thresholds_loaded_at = 0.0
 
 
 # ─── Model loading ───────────────────────────────────────────────────────────
@@ -75,6 +89,46 @@ def get_bundle() -> InferenceBundle:
         logger.info("Loaded bundle %s from s3://%s/%s (threshold %.4f)",
                     _bundle.version, MODEL_BUCKET, MODEL_PREFIX, _bundle.threshold)
     return _bundle
+
+
+def thresholds_key(version: str) -> str:
+    return f"references/{version}/thresholds.json"
+
+
+def get_sensor_thresholds(version: str, now: float | None = None) -> dict[str, float]:
+    """sensor_id -> threshold, refreshed every THRESHOLDS_TTL_S. No file
+    means none set. A failed read keeps the last good copy (or none):
+    scoring must never stop because this file is unreadable."""
+    global _thresholds, _thresholds_loaded_at
+    now = time.time() if now is None else now
+    if _thresholds is not None and now - _thresholds_loaded_at < THRESHOLDS_TTL_S:
+        return _thresholds
+    try:
+        obj = s3.get_object(Bucket=DATA_BUCKET, Key=thresholds_key(version))
+        spec = json.loads(obj["Body"].read())
+        if spec.get("model_version") != version:
+            raise ValueError(f"thresholds are for {spec.get('model_version')!r}, not {version!r}")
+        loaded = {sensor: float(v["threshold"]) for sensor, v in spec.get("sensors", {}).items()
+                  if not is_synthetic_sensor(sensor) and 0.0 <= float(v["threshold"]) <= 1.0}
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            loaded = {}
+        else:
+            logger.exception("Could not read per-sensor thresholds; keeping the last copy")
+            loaded = _thresholds or {}
+    except Exception:
+        logger.exception("Unusable per-sensor thresholds; keeping the last copy")
+        loaded = _thresholds or {}
+    _thresholds, _thresholds_loaded_at = loaded, now
+    return _thresholds
+
+
+def threshold_for(sensor_id: str, bundle: InferenceBundle, sensor_thresholds: dict[str, float]):
+    """(threshold, source). Synthetic sensors always use the bundle's, so the
+    smoke test keeps checking the release's own decision."""
+    if not is_synthetic_sensor(sensor_id) and sensor_id in sensor_thresholds:
+        return sensor_thresholds[sensor_id], "sensor"
+    return bundle.threshold, "bundle"
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -120,7 +174,9 @@ def emit_metrics(model_version: str, **counts: float) -> None:
 # ─── Alert persistence ───────────────────────────────────────────────────────
 
 def build_alert(message: dict, bundle: InferenceBundle, proba: np.ndarray,
-                score: float, class_idx: int, contrib_row: np.ndarray) -> dict:
+                score: float, class_idx: int, contrib_row: np.ndarray,
+                threshold: float | None = None, threshold_source: str = "bundle") -> dict:
+    threshold = bundle.threshold if threshold is None else threshold
     now = time.time()
     return {
         "alert_id": alert_id_for(message["flow_id"], bundle.version),
@@ -145,7 +201,8 @@ def build_alert(message: dict, bundle: InferenceBundle, proba: np.ndarray,
         # training example on its own (see the API's label record).
         "features": message["features"],
         "model_version": bundle.version,
-        "alert_threshold": bundle.threshold,
+        "alert_threshold": threshold,
+        "threshold_source": threshold_source,
         "status": "open",
         "created_at_ms": int(now * 1000),
         "expires_at": int(now) + ALERT_TTL_DAYS * 86400,
@@ -321,7 +378,9 @@ def lambda_handler(event: dict, context: Any) -> dict:
         proba = bundle.predict_proba(X)
         score = bundle.attack_score(proba)
         kind = bundle.attack_type(proba)
-        alert_rows = [i for i in range(len(scored)) if score[i] >= bundle.threshold]
+        sensor_thresholds = get_sensor_thresholds(bundle.version)
+        decision = [threshold_for(message["sensor_id"], bundle, sensor_thresholds) for _, message in scored]
+        alert_rows = [i for i in range(len(scored)) if score[i] >= decision[i][0]]
         contribs = bundle.contributions(X[alert_rows]) if alert_rows else None
         contrib_for = {row: contribs[j] for j, row in enumerate(alert_rows)}
 
@@ -334,8 +393,9 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 "sensor_id": message["sensor_id"],
                 "ts": message["ts"],
                 "model_version": bundle.version,
-                "attack_score": round(float(score[i]), 6),
-                "alert": bool(score[i] >= bundle.threshold),
+                "attack_score": round(float(score[i]), SCORE_DECIMALS),
+                "alert": bool(score[i] >= decision[i][0]),
+                **({"threshold": decision[i][0]} if decision[i][1] == "sensor" else {}),
                 "attack_type": bundle.class_names[kind[i]],
                 "probabilities": [round(float(p), 6) for p in proba[i]],
                 "features": message["features"],
@@ -345,7 +405,8 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 persist(build_detection_alert(message, bundle, detection, float(score[i])),
                         message_id, is_test)
             if i in contrib_for:
-                persist(build_alert(message, bundle, proba[i], float(score[i]), int(kind[i]), contrib_for[i]),
+                persist(build_alert(message, bundle, proba[i], float(score[i]), int(kind[i]), contrib_for[i],
+                                    threshold=decision[i][0], threshold_source=decision[i][1]),
                         message_id, is_test)
 
     try:

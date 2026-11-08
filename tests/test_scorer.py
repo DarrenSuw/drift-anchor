@@ -38,6 +38,10 @@ def aws(monkeypatch, tiny_bundle_dir):
     monkeypatch.setattr(scorer, "SNS_TOPIC_ARN", "arn:aws:sns:x:1:t")
     monkeypatch.setattr(scorer, "DATA_BUCKET", "data-bucket")
     monkeypatch.setattr(scorer, "_bundle", InferenceBundle.load(tiny_bundle_dir))
+    # No per-sensor thresholds unless a test uploads some.
+    fake_s3.get_object.side_effect = ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+    monkeypatch.setattr(scorer, "_thresholds", None)
+    monkeypatch.setattr(scorer, "_thresholds_loaded_at", 0.0)
     return table, fake_sns, fake_s3
 
 
@@ -274,3 +278,78 @@ def test_detection_alert_write_failure_retries_the_record_once(aws):
                                                         "Message": ""}}, "PutItem")
     out = scorer.lambda_handler({"Records": [_record("m1", _scan_msg("C9", 0.35))]}, None)
     assert out == {"batchItemFailures": [{"itemIdentifier": "m1"}]}  # both writes failed, one retry
+
+
+# ─── per-sensor thresholds ───────────────────────────────────────────────────
+
+def _thresholds(s3, sensors, version="test-v1"):
+    body = MagicMock()
+    body.read.return_value = json.dumps({"model_version": version, "sensors": sensors}).encode()
+    s3.get_object.side_effect = None
+    s3.get_object.return_value = {"Body": body}
+
+
+def _logged(s3):
+    return [json.loads(line) for line in gzip.decompress(s3.put_object.call_args.kwargs["Body"]).decode().splitlines()]
+
+
+def test_a_noisy_sensor_gets_its_own_higher_threshold(aws):
+    table, sns, s3 = aws
+    _thresholds(s3, {"lab": {"threshold": 1.0}})  # the tiny bundle scores this flow 0.9999
+    scorer.lambda_handler({"Records": [_record("m1", _msg("C1", 0.35))]}, None)
+    table.put_item.assert_not_called()
+    sns.publish.assert_not_called()
+    (row,) = _logged(s3)
+    assert row["alert"] is False and row["threshold"] == 1.0  # which bar decided it is on record
+
+
+def test_alert_records_which_threshold_decided_it(aws, monkeypatch):
+    table, _, s3 = aws
+    monkeypatch.setattr(scorer._bundle, "threshold", 0.999)
+    _thresholds(s3, {"lab": {"threshold": 0.5}})
+    scorer.lambda_handler({"Records": [_record("m1", _msg("C1", 0.35))]}, None)
+    item = table.put_item.call_args.kwargs["Item"]
+    assert item["alert_threshold"] == Decimal("0.5") and item["threshold_source"] == "sensor"
+
+
+def test_sensors_without_a_threshold_use_the_bundles(aws):
+    table, _, s3 = aws
+    _thresholds(s3, {"other-sensor": {"threshold": 0.999}})
+    scorer.lambda_handler({"Records": [_record("m1", _msg("C1", 0.35))]}, None)
+    item = table.put_item.call_args.kwargs["Item"]
+    assert item["alert_threshold"] == Decimal("0.5") and item["threshold_source"] == "bundle"
+    assert "threshold" not in _logged(s3)[0]
+
+
+def test_smoke_test_sensors_always_use_the_bundle_threshold(aws):
+    """The deploy smoke test must keep checking the release's own decision."""
+    table, _, s3 = aws
+    _thresholds(s3, {"e2e-ab12": {"threshold": 0.999}})
+    test_attack = build_flow_message(
+        {"uid": "S1", "ts": 1791226826.5, "proto": "tcp"}, raw_features(0.35), sensor_id="e2e-ab12")
+    scorer.lambda_handler({"Records": [_record("t", test_attack)]}, None)
+    assert table.put_item.call_args.kwargs["Item"]["threshold_source"] == "bundle"
+
+
+def test_thresholds_for_another_release_are_ignored(aws):
+    table, _, s3 = aws
+    _thresholds(s3, {"lab": {"threshold": 0.999}}, version="some-other-release")
+    scorer.lambda_handler({"Records": [_record("m1", _msg("C1", 0.35))]}, None)
+    table.put_item.assert_called_once()
+
+
+def test_unreadable_thresholds_keep_the_last_good_copy(aws):
+    _, _, s3 = aws
+    _thresholds(s3, {"lab": {"threshold": 0.9}})
+    assert scorer.get_sensor_thresholds("test-v1", now=1000.0) == {"lab": 0.9}
+    s3.get_object.side_effect = ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
+    assert scorer.get_sensor_thresholds("test-v1", now=1100.0) == {"lab": 0.9}   # still cached
+    assert scorer.get_sensor_thresholds("test-v1", now=2000.0) == {"lab": 0.9}   # refresh failed: kept
+    s3.get_object.side_effect = ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+    assert scorer.get_sensor_thresholds("test-v1", now=3000.0) == {}             # removed: back to the bundle
+
+
+def test_out_of_range_thresholds_are_dropped(aws):
+    _, _, s3 = aws
+    _thresholds(s3, {"lab": {"threshold": 1.5}, "ok": {"threshold": 0.97}})
+    assert scorer.get_sensor_thresholds("test-v1", now=1.0) == {"ok": 0.97}
