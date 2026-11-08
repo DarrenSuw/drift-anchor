@@ -329,13 +329,18 @@ model scores the scan as Normal (above).
 **A benign change to the workload alone fires the alarm.** With one run's
 benign traffic as the baseline for another's, all
 12 comparisons alarm with no attack at all
-(PSI 0.27-5.96). The smallest change is
-telling: two runs with the same benign script, whose only difference is
-that per-run container names made the server's HTTP Host header 9 bytes
-longer (`da-lab-server` became `da-lab-server-479de642`), read
-0.39 and 1.98. In a uniform workload, byte counts take a few exact
-values; quantile bins put each value's whole mass in one bin, so a 9-byte
-shift moves it across an edge at once.
+(PSI 0.27-5.96). Part of that is the benign script's random request
+mix, which reaches 0.64 even between two windows of one run. One cause is
+isolated, though: two runs share the script, but per-run container names
+made the server's HTTP Host header 9 bytes longer (`da-lab-server` became
+`da-lab-server-479de642`). Between them `sbytes` reads 0.16 and
+1.98, depending on which run's quantile edges are used, against
+0.01-0.06 between windows of one run. Giving the requests the other run's header
+length brings it back to 0.03. So a 9-byte change to every request
+can cross the alarm on its own (on `sbytes`, and on `smean`, which derives
+from it). In a uniform workload, byte counts take a few exact values;
+quantile bins put each value's whole mass in one bin, so a few bytes move
+it across an edge at once.
 
 **What it means for the deployment:**
 
@@ -653,8 +658,8 @@ needs. Listed so nobody has to infer them from caveats.
    through the site-baseline workflow.
 3. **The drift alarm is not calibrated to a site.** Mixed-day dilution is
    now measured ([above](#drift-on-mixed-days)): a full port scan needs
-   ~3.5% of a day to trip the 0.25 alarm, while a 9-byte change to every
-   benign request trips it on its own. A threshold set from the site's own
+   ~3.5% of a day to trip the 0.25 alarm, while a 9-byte longer Host
+   header on every benign request trips it on one feature. A threshold set from the site's own
    benign day-to-day PSI, over baselines of thousands of flows, needs the
    real traffic of item 2.
 4. **Cross-dataset evaluation** on a second labelled corpus (e.g. one with
