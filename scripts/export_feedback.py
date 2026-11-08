@@ -4,9 +4,10 @@ Turn analyst verdicts into a training table.
     python scripts/export_feedback.py                      # every release
     python scripts/export_feedback.py --version xgb-live-v2.1 --out data/feedback/v21.parquet
 
-Reads the label records the API writes on every POST /feedback
-(s3://<data bucket>/labels/<model_version>/<alert_id>.json: the alert with
-its raw features, plus the verdict) and writes one row per reviewed alert:
+Reads the label records the API writes on every accepted POST /feedback
+(s3://<data bucket>/labels/<model_version>/<alert_id>/<feedback_at_ms>.json:
+the alert with its raw features, plus the verdict) and writes one row per
+reviewed alert, from its newest verdict:
 
     <the 39 raw BASELINE_FEATURES>   exactly what the scorer saw
     is_attack                        1 = true_positive, 0 = false_positive
@@ -25,7 +26,9 @@ the model let through.
 
 Synthetic sensors (the post-deploy smoke test) are left out unless
 --include-synthetic is given. Labels written before alerts carried their
-features are counted and skipped. Reads the bucket name from
+features are counted and skipped. The output is always rewritten, with the
+same columns, even when no label qualifies, so a stale export of another
+release can never be mistaken for this one. Reads the bucket name from
 `terraform output`; costs a LIST plus one GET per label.
 """
 from __future__ import annotations
@@ -50,10 +53,27 @@ META = ["verdict", "model_version", "alert_id", "flow_id", "sensor_id", "ts_ms",
         "attack_score", "feedback_at_ms"]
 
 
+COLUMNS = [*BASELINE_FEATURES, "is_attack", "attack_type", *META]
+
+
+def newest_per_alert(labels: list[dict]) -> tuple[list[dict], int]:
+    """One label per alert: the verdict stamped last. Returns (labels, superseded)."""
+    newest: dict[str, dict] = {}
+    for label in labels:
+        aid = label.get("alert_id")
+        stamp = label.get("feedback_at_ms") or 0
+        if aid not in newest or stamp > (newest[aid].get("feedback_at_ms") or 0):
+            newest[aid] = label
+    return list(newest.values()), len(labels) - len(newest)
+
+
 def labels_to_rows(labels: list[dict], include_synthetic: bool = False) -> tuple[list[dict], Counter]:
     """Training rows from label records, plus a count of what was skipped and why."""
     rows: list[dict] = []
     skipped: Counter = Counter()
+    labels, superseded = newest_per_alert(labels)
+    if superseded:
+        skipped["superseded by a newer verdict on the same alert"] += superseded
     for label in labels:
         verdict = label.get("feedback_verdict")
         if verdict not in VERDICT_TO_ATTACK:
@@ -127,13 +147,11 @@ def main() -> int:
     print(f"{len(labels)} label records in {where}; {len(rows)} training rows")
     for reason, n in sorted(skipped.items()):
         print(f"  skipped {n}: {reason}")
-    if not rows:
-        return 0
-    print("\n".join(summarise(rows)))
+    if rows:
+        print("\n".join(summarise(rows)))
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(rows, columns=[*BASELINE_FEATURES, "is_attack", "attack_type", *META]).to_parquet(
-        args.out, index=False)
-    print(f"wrote {args.out}")
+    pd.DataFrame(rows, columns=COLUMNS).to_parquet(args.out, index=False)
+    print(f"wrote {len(rows)} rows to {args.out}")
     return 0
 
 

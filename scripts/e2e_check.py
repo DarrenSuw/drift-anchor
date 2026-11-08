@@ -132,7 +132,11 @@ def logged_predictions(s3, bucket: str, since: float, until: float, sensor: str,
 
 
 def same_features(stored: dict, sent: dict) -> bool:
-    """Equal up to the 6-decimal rounding DynamoDB storage applies to floats."""
+    """Equal up to the 6-decimal rounding the scorer applies before DynamoDB.
+
+    An absolute allowance: round(x, 6) moves any value by at most 5e-7,
+    whatever its size, so a large value that changed by 1 must still fail.
+    """
     if not isinstance(stored, dict) or stored.keys() != sent.keys():
         return False
     for k, want in sent.items():
@@ -141,14 +145,15 @@ def same_features(stored: dict, sent: dict) -> bool:
             if want != want:  # NaN is stored as null
                 if got is not None:
                     return False
-            elif not isinstance(got, (int, float)) or abs(got - want) > 1e-6 * max(1.0, abs(want)):
+            elif not isinstance(got, (int, float)) or abs(got - want) > 1e-6:
                 return False
         elif got != want:
             return False
     return True
 
 
-def post_feedback(api_url: str, region: str, alert_id: str, verdict: str, note: str) -> int:
+def post_feedback(api_url: str, region: str, alert_id: str, verdict: str,
+                  note: str) -> tuple[int, dict]:
     """POST /feedback, SigV4-signed with this machine's (or the CI role's) credentials."""
     from botocore.auth import SigV4Auth
     from botocore.awsrequest import AWSRequest
@@ -160,9 +165,9 @@ def post_feedback(api_url: str, region: str, alert_id: str, verdict: str, note: 
     http = urllib.request.Request(url, data=body.encode(), method="POST", headers=dict(req.headers))
     try:
         with urllib.request.urlopen(http, timeout=15) as resp:
-            return resp.status
+            return resp.status, json.loads(resp.read() or b"{}")
     except urllib.error.HTTPError as e:
-        return e.code
+        return e.code, {}
 
 
 def check_label_round_trip(s3, bucket: str, api_url: str, region: str, item: dict,
@@ -171,13 +176,14 @@ def check_label_round_trip(s3, bucket: str, api_url: str, region: str, item: dic
     # Retried: feedback is idempotent, and right after a deploy the API role's
     # new permissions may still be propagating.
     for attempt in range(4):
-        status = post_feedback(api_url, region, item["alert_id"], "true_positive", "e2e label round trip")
+        status, triaged = post_feedback(api_url, region, item["alert_id"], "true_positive",
+                                        "e2e label round trip")
         if status == 200 or status < 500:
             break
         time.sleep(5 * (attempt + 1))
     if status != 200:
         return f"POST /feedback returned {status}"
-    key = f"labels/{item['model_version']}/{item['alert_id']}.json"
+    key = f"labels/{item['model_version']}/{item['alert_id']}/{int(triaged['feedback_at_ms'])}.json"
     while True:
         try:
             label = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
