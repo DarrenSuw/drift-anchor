@@ -1,5 +1,5 @@
 {
-  "created_at": "2026-11-08T19:40:01+00:00",
+  "created_at": "2026-11-08T21:27:46+00:00",
   "rule": "categorical values with fewer than 100 training rows are treated as unknown (-1)",
   "min_support": 100,
   "masked_values": [

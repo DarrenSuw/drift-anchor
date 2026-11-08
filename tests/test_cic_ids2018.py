@@ -169,3 +169,29 @@ def test_service_shares():
     flows = [{"service": "ssl"}] * 3 + [{"service": "dns"}]
     assert cic.service_shares(flows) == {"ssl": 0.75, "dns": 0.25}
     assert cic.service_shares([]) == {}
+
+
+class _Done:
+    def __init__(self, rc):
+        self.returncode, self.stderr = rc, "boom"
+
+
+def test_zeek_output_appears_only_after_success(tmp_path, monkeypatch):
+    pcap = tmp_path / "victim.pcap"
+    pcap.write_bytes(b"")
+    out = tmp_path / "victim"
+
+    def fake_run(args, **kw):  # docker run ... -w /d/<dir> ...
+        workdir = tmp_path / args[args.index("-w") + 1].split("/")[-1]
+        (workdir / "conn.log").write_text("#fields\tts\n")
+        return _Done(0 if fake_run.ok else 1)
+
+    fake_run.ok = False
+    monkeypatch.setattr(cic.subprocess, "run", fake_run)
+    with pytest.raises(SystemExit):
+        cic.zeek(pcap, out)
+    assert not out.exists()  # a failed run leaves nothing a later fetch would trust
+
+    fake_run.ok = True
+    assert cic.zeek(pcap, out) == out / "conn.log"
+    assert (out / "conn.log").exists() and not (tmp_path / "victim.partial").exists()

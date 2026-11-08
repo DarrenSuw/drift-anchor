@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-11-08T21:19:07+00:00",
+  "created_at": "2026-11-08T21:30:53+00:00",
   "model_version": "xgb-live-v2.1",
   "zeek_image": "zeek/zeek:9.0.1",
-  "ground_truth": "attack iff from the attack's documented attacker (CIC schedule) to that day's victim; label by the CSV window the flow falls in (CSV clock UTC-4, 12-hour hours before 08 read as afternoon); each documented attacker is checked to dominate its window",
+  "ground_truth": "attack iff from an attack's documented attacker (published schedule) to that day's victim. Label: the attack whose published window (local time, UTC-4) contains the flow's start, with 120 s slack either side; a flow from that attacker outside every window takes the nearest window's label (counted in attack_flows_outside_labelled_window). The CSV's labels (clock UTC-4; 12-hour hours before 08 read as afternoon) give ports and are used only to check that each documented attacker dominates its window; both windows are reported per day.",
   "attackers_used": [
     "13.58.98.64",
     "13.59.126.31",
