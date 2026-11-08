@@ -177,6 +177,10 @@ def score_phase(conn_log: Path, phase: str, bundle: InferenceBundle) -> tuple[di
         "attack_score_quantiles": {f"p{q}": round(float(np.percentile(score, q)), 4)
                                    for q in (5, 25, 50, 75, 95, 100)},
         "argus_state_mix": dict(Counter(r.get("state") for r in records).most_common()),
+        # The sensor's per-source scan test (src/ingestion/scan_detector.py).
+        "scan_detections": [
+            {k: d[k] for k in ("src_ip", "first_contacts", "failed_first_contacts", "log_likelihood_ratio")}
+            for m in messages for d in m.get("detections", [])],
     }
     return summary, records, score
 

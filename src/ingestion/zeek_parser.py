@@ -234,15 +234,21 @@ def build_messages_from_conn_log(
     path: str | Path,
     sensor_id: str,
     extractor: FlowFeatureExtractor | None = None,
+    scan_detector: "ThresholdRandomWalk | None" = None,
 ) -> Iterator[dict[str, Any]]:
     """
     Parse a conn.log and yield one FLOW_FEATURES_V1 message per connection.
 
     Streams row by row (no full-file materialisation). Rows the extractor
-    rejects are logged and skipped. Pass a long-lived extractor to keep the
-    ct_* window state across files.
+    rejects are logged and skipped. Pass a long-lived extractor and scan
+    detector to keep their state (ct_* windows, per-source walks) across
+    files. A detection rides on the flow that triggered it.
     """
     from src.contracts import build_flow_message
+    from src.ingestion.scan_detector import ThresholdRandomWalk
+
+    if scan_detector is None:
+        scan_detector = ThresholdRandomWalk()
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
@@ -255,7 +261,9 @@ def build_messages_from_conn_log(
         except Exception as exc:
             log.warning("Extraction skipped (%s)", exc)
             continue
-        yield build_flow_message(row, features, sensor_id=sensor_id)
+        detection = scan_detector.observe(row)
+        yield build_flow_message(row, features, sensor_id=sensor_id,
+                                 detections=[detection] if detection else None)
 
 
 def extract_from_conn_log(

@@ -21,7 +21,9 @@ End-to-end check of the deployed pipeline against the offline model.
    score and alert decision the offline model gives it. That log is what
    drift reports read, and it is the only proof a flow that should not
    alert was scored rather than dropped.
-6. Records an analyst verdict on one of the run's alerts through the real,
+6. Attaches a sensor-side scan detection to one flow the model scores as
+   benign, and checks the scorer stores it as its own `trw_scan` alert.
+7. Records an analyst verdict on one of the run's alerts through the real,
    SigV4-signed API, and checks that the durable label record lands in S3
    with the alert's raw features: the path a retrain's ground truth takes.
 
@@ -249,6 +251,13 @@ def main() -> int:
         # that alerts on everything (or nothing).
         print(f"FAIL: sample is one-sided ({len(expected)} expected alerts of {len(ids)})")
         return 1
+    # The scan test runs on the sensor; here it "fired" on a flow the model
+    # calls benign, which is exactly the case it exists for.
+    scan_flow = messages[ids.index(not_expected[0])]
+    scan_flow["detections"] = [{"detector": "trw_scan", "verdict": "scanner", "src_ip": "e2e",
+                                "first_contacts": 4, "failed_first_contacts": 4,
+                                "log_likelihood_ratio": 5.5452, "threshold": 4.5951}]
+    scan_alert_id = alert_id_for(f"{scan_flow['flow_id']}|trw_scan", bundle.version)
 
     sqs = boto3.client("sqs", region_name=args.region)
     for start in range(0, len(messages), 10):
@@ -291,6 +300,16 @@ def main() -> int:
     problems += [f"unexpected alert {aid}" for aid in spurious]
 
     print(f"alerts found {len(found)}/{len(expected)}; unexpected {len(spurious)}")
+    # It may sit in a later scorer batch than the last model alert.
+    scan_item = None
+    while True:
+        scan_item = table.get_item(Key={"alert_id": scan_alert_id}).get("Item")
+        if scan_item or time.time() >= deadline:
+            break
+        time.sleep(3)
+    if not scan_item or scan_item.get("detector") != "trw_scan" or not scan_item.get("evidence"):
+        problems.append(f"no trw_scan alert {scan_alert_id} for the flagged flow")
+    print(f"sensor detection -> alert: {'ok' if scan_item else 'missing'}")
 
     s3 = boto3.client("s3", region_name=args.region)
     logged: dict[str, dict] = {}

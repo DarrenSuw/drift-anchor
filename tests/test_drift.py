@@ -231,3 +231,19 @@ def test_load_site_reference_does_not_hide_access_errors(monkeypatch):
     monkeypatch.setattr(drift, "s3", s3)
     with pytest.raises(ClientError):
         drift.load_site_reference("v-test")
+
+
+
+def test_detector_alerts_do_not_count_toward_model_precision(monkeypatch):
+    items = [{"model_version": "v", "feedback_verdict": "true_positive"},
+             {"model_version": "v", "detector": "model", "feedback_verdict": "false_positive"},
+             {"model_version": "v", "detector": "trw_scan", "feedback_verdict": "true_positive"},
+             {"model_version": "v", "detector": "trw_scan"}]
+    table = MagicMock()
+    table.query.return_value = {"Items": items}
+    ddb = MagicMock()
+    ddb.Table.return_value = table
+    monkeypatch.setattr(drift, "ddb", ddb)
+    out = drift.feedback_summary("2026-11-07", "v", lookback_days=1)
+    assert out["alerts"] == 2 and out["observed_precision"] == 0.5
+    assert out["detector_alerts"] == {"trw_scan": {"alerts": 2, "true_positive": 1, "false_positive": 0}}
