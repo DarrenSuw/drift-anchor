@@ -60,6 +60,16 @@ def test_one_scan_is_one_detection_until_the_cooldown_ends():
     assert sum(1 for h in later if h) == 1  # same source scanning again, after the cooldown
 
 
+def test_a_full_contact_set_never_turns_retries_into_scan_evidence():
+    """Undecided walk (success, failure, ...) fills the set; four attempts at
+    one new closed port afterwards are one trial, not four."""
+    trw = ThresholdRandomWalk(max_contacts=4)
+    for p, state in zip((1, 2, 3, 4), ("SF", "REJ", "SF", "REJ")):
+        assert trw.observe(_row(p, state)) is None
+    assert [trw.observe(_row(999, "REJ", ts=1000 + i)) for i in range(4)] == [None] * 4
+    assert len(trw._sources["10.0.0.66"].contacted) <= 4
+
+
 def test_sources_are_independent_and_bounded():
     trw = ThresholdRandomWalk(max_sources=2)
     for src in ("a", "b", "c"):
