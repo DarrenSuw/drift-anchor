@@ -270,6 +270,15 @@ EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs trai
 - **Parity** — `tests/test_bundle_parity.py` reproduces the recorded test
   detection rate, FPR and macro F1 exactly through the serving code path;
   `scripts/e2e_check.py` asserts the deployed alerts equal offline predictions.
+  It runs after **every deploy**: 66 committed flows covering every class
+  (`tests/fixtures/smoke_flows.json`) go through the real queue and scorer,
+  and each alert must match what the release the stack serves predicts
+  offline: class, calibrated confidence, score, and the top TreeSHAP features
+  with their values (compared by value, so features tied for a place may
+  swap). No other flow may alert, and every flow must appear in the S3
+  prediction log with the offline score — the proof that benign flows were
+  scored, not dropped. Expected results are computed at run time, so the
+  fixture never goes stale.
 - **Decision travels with the model** — threshold and calibration are in
   `bundle.json`, so a model and its operating point can never be mismatched.
   The spec also names its booster's sha256, and the loader refuses any other
@@ -287,7 +296,12 @@ EventBridge Scheduler (daily) ─> drift Lambda: PSI per feature + score vs trai
   from analyst feedback over a trailing 7-day window, so a verdict recorded
   days after the alert still lands in a report. `MaxFeaturePSI > 0.25` alarms,
   and a separate alarm fires if the job itself errors — a failed run emits no
-  PSI, which would otherwise look exactly like "no drift".
+  PSI, which would otherwise look exactly like "no drift". Test traffic
+  (`e2e-*` sensors) is left out and counted separately: it comes from the
+  training distribution and is half attacks, so it would pull PSI toward
+  zero and precision toward the test sample. The scorer stores its alerts
+  for the smoke check but never notifies on them, and keeps them out of the
+  `AlertRate` / `FlowsScored` metrics the alarm and dashboard read.
 - **Version guard** — the layer's XGBoost must be ≥ the export version (an
   older 3.0.x silently drops the per-class `base_score`; e2e caught it).
 
@@ -303,7 +317,8 @@ Two Terraform stacks, state in S3 with native locking (`use_lockfile`):
 CI (`.github/workflows/ci.yml`): tests + `terraform validate` on every push;
 on pull requests a **read-only** OIDC role posts `terraform plan` to the job
 summary; on `main` the deploy role applies behind the `production`
-environment. No AWS keys are stored in GitHub. CI owns `app/` in the state
+environment and then smoke-tests the live pipeline, so a deploy is green only
+if scoring actually works. No AWS keys are stored in GitHub. CI owns `app/` in the state
 bucket only — everything under `bootstrap/` is explicitly denied to it, so a
 compromised deploy job cannot rewrite the admin stack's own state (and with
 it, its own permissions). The deploy role can create
