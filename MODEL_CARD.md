@@ -107,6 +107,8 @@ probability.
 | Do unreproducible features help? | No measurable gain. The 39-feature model reaches 77.9%, CIs overlap | `results/eval_v2.json` |
 | Attack families never trained on? | 49.8% detected, against 77.5% when trained on. Generic 98.4% → 15.9%, Fuzzers 37.2% → 6.6% | `results/leave_one_out.json` |
 | Real Zeek, another network? | **0 alerts on 4,617 attack flows** (nmap, nikto, HTTP flood, SSH brute force) | `results/zeek_lab.json` |
+| An independent labelled dataset? | CSE-CIC-IDS2018 through real Zeek: **1 alert on 2,234,214 attack flows**; **7.1%** false alarms on ordinary hosts (CI 7.0-7.3) | `results/cic_ids2018.json` |
+| Does masking rare categories fix that? | Partly. Ordinary-host false alarms fall to 6.0%, UNSW test unchanged; not shipped | `results/support_floor.json` |
 
 ## Limitations
 
@@ -114,6 +116,9 @@ probability.
   UNSW-NB15. On a lab network it detected nothing, so treat it as a
   research artefact until it has been evaluated on, and likely retrained
   with, labelled traffic from the network it watches.
+- **It treats TLS as hostile.** All 63 TLS (`ssl`) flows in UNSW-NB15's
+  training split are attacks. On CSE-CIC-IDS2018's ordinary hosts, 64% of
+  its false alerts are TLS flows, and modern traffic is mostly TLS.
 - **Half-open scans are invisible to it.** UNSW-NB15's few `RST` flows are
   mostly labelled Normal. The sensor's scan test exists for this.
 - **Weak families:** Fuzzers and Analysis are mostly missed even on the
@@ -133,6 +138,9 @@ probability.
     needs about 3.5% of a day's flows to move it, while a 9-byte change to
     every benign request can trip it on its own (`results/drift_dilution.json`).
   - Rebuild the baseline after deliberate workload changes.
+- **Scan test false alarms:** on CSE-CIC-IDS2018's ordinary hosts, 0.75 per
+  host per day. Its other 376 detections there were real internet scanners,
+  which the dataset labels benign.
 - **Alerting health:** alert rate against the rate the threshold was
   chosen for, and observed precision from analyst verdicts, both in the
   daily report.

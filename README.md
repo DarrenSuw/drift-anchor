@@ -40,6 +40,12 @@ scan stays under the alarm, [measured](#drift-on-mixed-days)), and a
 per-source sequential scan test on the sensor raises its own alerts (it
 caught the scan the model missed).
 
+**An independent dataset says the same.** Run through the same Zeek
+pipeline, CSE-CIC-IDS2018 ([below](#a-second-dataset-cse-cic-ids2018-through-real-zeek))
+gets 1 alert on 2,234,214 attack flows and false alarms on 7.1% of
+ordinary hosts' traffic. The main cause is a training-data artefact: every
+TLS flow in UNSW-NB15's training split is an attack.
+
 **Nor does it reliably catch attack families it never trained on.**
 Holding each of the nine families out of training in turn
 ([below](#unseen-attack-families-leave-one-attack-out)), detection of the
@@ -411,6 +417,97 @@ and a toy benign mix. Each flow keeps the features it was captured with;
 interleaving the scan into benign traffic would also shift the `ct_*`
 windows of benign flows next to it.
 
+## A second dataset: CSE-CIC-IDS2018 through real Zeek
+
+Everything above is UNSW-NB15 or a lab on one machine. `python
+scripts/cic_ids2018.py fetch` then `evaluate` puts the served release in
+front of an independent corpus: CSE-CIC-IDS2018 (Sharafaldin, Habibi
+Lashkari & Ghorbani, 2018), built by other people with other tools on an
+AWS network three years later.
+- **Same pipeline as the sensor:** its raw pcaps go through real Zeek
+  (`zeek/zeek:9.0.1`), the sensor's own parser, feature extractor and scan
+  test, and the release's bundle. Nothing is mapped by hand.
+- **About 1.3 GB downloaded, not 230 GB:** the data is a public S3 bucket,
+  and HTTP range requests fetch only the attack victims' captures and four
+  ordinary hosts per day from the day archives (36-50 GB each).
+- **Results:** [`results/cic_ids2018.json`](results/cic_ids2018.json).
+
+**Ground truth.** The dataset's labelled flows carry no IP addresses, so
+they cannot be joined to Zeek's flows. In the spirit of the re-analyses
+of CIC data (Engelen et al. 2021; Liu et al. 2022), a flow is an attack if it runs
+from an attack's documented attacker to that day's victim, and its label
+is the published window it falls in.
+- **Checked against the capture:** every documented attacker is the
+  dominant source on its target port inside its window.
+- **Two clock quirks were found and corrected:** the labelled CSVs run on
+  UTC-4, and some write a 12-hour clock without AM/PM (the 14:01 SSH brute
+  force reads 02:01).
+- **Undocumented sources are left out:** three AWS addresses that dominate
+  a web-attack window but are documented for no attack (604 flows) are
+  excluded from both counts. Before this rule they produced every "web
+  attack" alert.
+
+| Attack (day) | Nearest UNSW family | Attack flows | Release alerts | Connection states |
+|---|---|--:|--:|---|
+| DoS attacks-Hulk (16/02) | DoS | 1,803,685 | **0** | FIN 100% |
+| DoS attacks-GoldenEye (15/02) | DoS | 29,696 | **0** | RST 82%, FIN 9% |
+| DoS attacks-Slowloris (15/02) | DoS | 7,248 | **0** | RST 64%, REQ 31% |
+| DoS attacks-SlowHTTPTest (16/02) | DoS | 105,550 | **0** | RST 100% |
+| FTP-BruteForce (14/02) | none | 193,360 | **0** | RST 100% |
+| SSH-Bruteforce (14/02) | none | 94,237 | **0** | FIN 100% |
+| Brute Force -Web (22/02 + 23/02) | Exploits | 268 | **0** | FIN 100% |
+| Brute Force -XSS (22/02 + 23/02) | Exploits | 117 | **0** | FIN 98%, RST 2% |
+| SQL Injection (22/02 + 23/02) | Exploits | 53 | **1** | FIN 100% |
+
+**What it shows:**
+
+- **The release detects 1 of 2,234,214 attack flows** (one SQL
+  injection), including the 1,946,617 from DoS and web attacks, families
+  UNSW-NB15 trains on. The lab result (0 of 4,617) replicates on an
+  independent dataset with real HTTP floods (Hulk, 1.8M flows), slow-rate
+  DoS and web attacks.
+- **It false-alarms on 7.1% of ordinary hosts' flows** (7.0-7.3%,
+  77,938 flows on days not looked at while diagnosing it), and 7.1% of the
+  victims' other traffic. UNSW-NB15's test split says 1.09%.
+  - That is about 1,355 false alerts per host-day of capture, and
+    effectively zero precision.
+  - **The cause is a dataset artefact.** These hosts' traffic is
+    40.5% DNS and 19.6% TLS, but 64.3% of the false alerts are TLS
+    and 22.5% DNS. In UNSW-NB15's training split, every one of the
+    63 TLS (`ssl`) flows is an attack, and 36% of DNS flows are the
+    Generic attack family. So the model learned that TLS means attack, and
+    modern traffic is mostly TLS.
+- **Two "attacks" are failed connections, not attacks.** All
+  105,550 SlowHTTPTest flows and all 193,360 FTP brute-force flows are
+  refused connections (reset, no service; the dataset's own labels put
+  them on port 21, FTP). The victim never saw an attack, so no detector
+  should alert on them.
+- **The scan test catches what the labels miss.**
+  - 376 of its 382 detections on ordinary
+    hosts are external sources probing many ports: real internet scanning
+    in the captures, which the dataset labels benign.
+  - 6 came from the hosts themselves (about 0.75 per host per
+    day). Those are its false alarms; the two examined were outbound TLS
+    to an unreachable server, 6 of 8 first contacts failing.
+
+**A candidate fix, measured and not shipped.** `python -m src.support_floor`
+treats any categorical value with fewer than 100 training rows as unknown,
+the way unseen values already are. That masks `ssl`, `dhcp`, rare protocols
+and states. The rule was fixed before its effect on held-out data was seen.
+- **No cost in-distribution:** on UNSW-NB15 test it detects
+  77.7% against 77.5% at 1.14% against 1.11% FPR.
+- **A real but small gain here:** false alarms on the confirmation hosts
+  fall from 7.1% to 6.0%, and on the victims' other traffic from 7.1% to
+  4.3%, with detection unchanged.
+- **Why the gain is small:** with `ssl` masked, 59.1% of the candidate's
+  false alerts are still TLS flows. TLS byte and timing patterns, not
+  just the service label, look like UNSW-NB15 attacks.
+- **Not shipped:** a model that alerts on 6% of a network's traffic and
+  detects none of its attacks is not fixed by a better 6%. What this
+  network needs is training data from it, not a different mask on 2015
+  data. Changing the live release for a gain that leaves it unusable would
+  be motion, not progress.
+
 ## v1 Ablation Findings (argmax decision, kept for history)
 
 Numbers below are from `src/train_baseline.py` (argmax decision; its
@@ -713,9 +810,12 @@ needs. Listed so nobody has to infer them from caveats.
    header on every benign request trips it on one feature. A threshold set from the site's own
    benign day-to-day PSI, over baselines of thousands of flows, needs the
    real traffic of item 2.
-4. **Cross-dataset evaluation** on a second labelled corpus (e.g. one with
-   raw pcaps, so it can go through Zeek and the same extractor) would put a
-   number on transfer beyond one lab.
+4. **Cross-dataset evaluation: done, and it confirms item 1.** On
+   CSE-CIC-IDS2018 through real Zeek ([above](#a-second-dataset-cse-cic-ids2018-through-real-zeek)),
+   the release detects 1 of 2,234,214 attack flows and false-alarms on
+   7.1% of benign hosts' flows. The next step is training data from
+   the network being watched (labelled by the analyst feedback loop this
+   deployment already has), evaluated on a later window of that network.
 
 ## Repository Layout
 
@@ -731,6 +831,7 @@ drift-anchor/
 |   +-- train_select.py              # v2: train all levels, select+threshold+calibrate on val
 |   +-- leave_one_out.py             # unseen-family study: hold each attack family out in turn
 |   +-- baselines.py                 # simpler models, seed variance, tuning grid (val only)
+|   +-- support_floor.py             # candidate: mask categorical values too rare to be evidence
 |   +-- report_eval.py               # eval_v2.json -> results/EVALUATION.md
 |   +-- train_baseline.py            # v1 ablation (history; Worms fingerprint analysis)
 |   +-- export_bundle.py             # level -> serving bundle (+ decision, drift reference)
@@ -746,7 +847,7 @@ drift-anchor/
 |   +-- bootstrap/                   # admin stack: state, budget, OIDC roles, boundary
 |   +-- modules/{ingestion,scoring,serving,monitoring}
 +-- scripts/                         # build_layer, release_model, e2e_check, export_feedback,
-|                                    # site_baseline, zeek_lab, drift_dilution
+|                                    # site_baseline, zeek_lab, drift_dilution, cic_ids2018
 +-- tests/                           # unit, handler, contract, drift, parity tests
 ```
 
@@ -760,6 +861,9 @@ python -m src.train_select               # ~10 min on CPU: all levels, honest se
 python -m src.report_eval                # results/EVALUATION.md
 python -m src.leave_one_out              # ~15 min: results/leave_one_out.json
 python -m src.baselines                  # ~30 min: results/baselines.json
+python -m src.support_floor              # ~5 min: candidate model + results/support_floor.json
+python scripts/cic_ids2018.py fetch      # ~1.3 GB of ranged S3 reads, Zeek in docker
+python scripts/cic_ids2018.py evaluate   # results/cic_ids2018.json
 python scripts/drift_dilution.py         # needs lab captures in data/lab (zeek_lab.py --keep)
 python -m pytest -q                      # parity tests run when artifacts exist
 ```
