@@ -41,6 +41,29 @@ def categorical_reference(values: Iterable[Any]) -> dict:
             "proportions": _categorical_proportions(values, top).tolist()}
 
 
+def site_reference(records: Sequence[dict], scores: Sequence[float], categorical: Iterable[str],
+                   features: Iterable[str], score_edges: Sequence[float]) -> dict:
+    """A reference in the bundle's format, built from one deployment's own traffic.
+
+    PSI against the training reference measures distance from the 2015 UNSW
+    testbed, which any other network is far from on almost every feature, so
+    it fires on benign and hostile traffic alike. Against a baseline of the
+    site's own (assumed benign) traffic, PSI measures change at that site.
+    Numeric bins are quantiles of the baseline; the attack score keeps the
+    training reference's fixed edges, so score PSI stays comparable.
+    """
+    categorical = set(categorical)
+    refs = {}
+    for name in features:
+        values = [r.get(name) for r in records]
+        if any(v is None for v in values):
+            continue
+        refs[name] = (categorical_reference(values) if name in categorical
+                      else numeric_reference(np.asarray(values, dtype=np.float64)))
+    return {"source": f"site baseline ({len(records)} flows)", "features": refs,
+            "attack_score": fixed_bins_reference(np.asarray(scores, dtype=np.float64), score_edges)}
+
+
 def _numeric_proportions(values: np.ndarray, edges: np.ndarray) -> np.ndarray:
     counts = np.bincount(np.searchsorted(edges, values, side="right"), minlength=len(edges) + 1)
     return counts / max(len(values), 1)

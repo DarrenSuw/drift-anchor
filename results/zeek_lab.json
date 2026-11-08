@@ -1,0 +1,137 @@
+{
+  "model_version": "xgb-live-v2.1",
+  "threshold": 0.9559602737426759,
+  "images": {
+    "server": "python:3.12-alpine",
+    "base": "alpine:3.23.8",
+    "zeek": "zeek/zeek:9.0.1"
+  },
+  "generated_at": "2026-11-08T03:49:14+00:00",
+  "phases": {
+    "baseline": {
+      "flows": 143,
+      "alerts": 0,
+      "alert_rate": 0.0,
+      "predicted_type_of_alerts": {},
+      "attack_score_quantiles": {
+        "p5": 0.0,
+        "p25": 0.0001,
+        "p50": 0.0001,
+        "p75": 0.0003,
+        "p95": 0.0124,
+        "p100": 0.0346
+      },
+      "argus_state_mix": {
+        "FIN": 120,
+        "CON": 23
+      },
+      "drift_vs_training_reference": {
+        "max_feature_psi": 8.428,
+        "features_over_0.25": 20,
+        "features_scored": 21,
+        "top_features": {
+          "sload": 8.428,
+          "service": 8.109,
+          "dinpkt": 7.971,
+          "sinpkt": 7.083,
+          "dload": 6.955,
+          "dur": 6.779
+        },
+        "attack_score_psi": 4.574
+      }
+    },
+    "benign": {
+      "flows": 143,
+      "alerts": 0,
+      "alert_rate": 0.0,
+      "predicted_type_of_alerts": {},
+      "attack_score_quantiles": {
+        "p5": 0.0,
+        "p25": 0.0001,
+        "p50": 0.0001,
+        "p75": 0.0003,
+        "p95": 0.0086,
+        "p100": 0.3031
+      },
+      "argus_state_mix": {
+        "FIN": 121,
+        "CON": 22
+      },
+      "drift_vs_training_reference": {
+        "max_feature_psi": 8.428,
+        "features_over_0.25": 20,
+        "features_scored": 21,
+        "top_features": {
+          "sload": 8.428,
+          "dinpkt": 7.971,
+          "sinpkt": 7.083,
+          "dload": 6.969,
+          "dur": 6.806,
+          "sbytes": 5.991
+        },
+        "attack_score_psi": 4.52
+      },
+      "drift_vs_site_baseline": {
+        "max_feature_psi": 0.644,
+        "features_over_0.25": 3,
+        "features_scored": 21,
+        "top_features": {
+          "ct_srv_src": 0.644,
+          "ct_srv_dst": 0.644,
+          "sload": 0.347,
+          "dinpkt": 0.171,
+          "dload": 0.144,
+          "dur": 0.138
+        },
+        "attack_score_psi": 0.029
+      }
+    },
+    "scan": {
+      "flows": 1032,
+      "alerts": 0,
+      "alert_rate": 0.0,
+      "predicted_type_of_alerts": {},
+      "attack_score_quantiles": {
+        "p5": 0.0023,
+        "p25": 0.0025,
+        "p50": 0.0025,
+        "p75": 0.0025,
+        "p95": 0.0052,
+        "p100": 0.164
+      },
+      "argus_state_mix": {
+        "RST": 1027,
+        "FIN": 5
+      },
+      "drift_vs_training_reference": {
+        "max_feature_psi": 13.001,
+        "features_over_0.25": 20,
+        "features_scored": 21,
+        "top_features": {
+          "state": 13.001,
+          "spkts": 11.726,
+          "smean": 7.578,
+          "dur": 7.464,
+          "sload": 7.405,
+          "sbytes": 7.387
+        },
+        "attack_score_psi": 4.462
+      },
+      "drift_vs_site_baseline": {
+        "max_feature_psi": 16.645,
+        "features_over_0.25": 19,
+        "features_scored": 21,
+        "top_features": {
+          "spkts": 16.645,
+          "dbytes": 14.689,
+          "state": 14.647,
+          "dmean": 14.577,
+          "dpkts": 14.576,
+          "service": 13.952
+        },
+        "attack_score_psi": 0.044
+      }
+    }
+  },
+  "note": "Lab check on one host pair, not an evaluation; see results/EVALUATION.md."
+}
