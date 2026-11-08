@@ -33,6 +33,13 @@ drift is measured against the site's own baseline (benign 0.20 PSI, every
 attack window 8.0-18.4), and a per-source sequential scan test on the
 sensor raises its own alerts (it caught the scan the model missed).
 
+**Nor does it reliably catch attack families it never trained on.**
+Holding each of the nine families out of training in turn
+([below](#unseen-attack-families-leave-one-attack-out)), detection of the
+held-out family falls from 77.5% to 49.8% of attack rows: Worms, Backdoor
+and DoS survive because they resemble families the model has seen, while
+Generic (98.4% → 15.9%) and Fuzzers (37.2% → 6.6%) do not.
+
 ---
 
 ## Dataset & Preprocessing
@@ -140,6 +147,64 @@ Caveats: one 2015 lab capture; rare classes have tens of test rows; Worms is a
 simulator fingerprint (below). Cross-network generalisation is unmeasured on
 labelled data; the Zeek lab benchmark below measures it on real packets,
 and the answer is that it does not transfer.
+
+## Unseen attack families: leave-one-attack-out
+
+The test split scores every family the model was trained on. A deployed
+detector also meets families it never saw. `python -m src.leave_one_out`
+measures that: for each of the nine attack families, it removes the family
+from train and validation, retrains `L6_live` with the same features,
+hyperparameters, capped class weights and seed, sets the alert threshold
+on validation benign traffic at 1% FPR exactly as deployed, and scores the
+untouched test split once. A reference fold with nothing held out
+reproduces the served model (77.5% detection at 1.1% FPR).
+Results: [`results/leave_one_out.json`](results/leave_one_out.json).
+
+| Held-out family | Test rows | Detection when trained on | Detection when never seen (95% CI) | AUROC vs benign, never seen | Alerts on it typed as |
+|---|--:|--:|--:|--:|---|
+| Generic | 1,092 | 98.4% | **15.9%** (13.9-18.2) | 0.861 | Exploits |
+| Shellcode | 217 | 83.4% | **44.2%** (37.8-50.9) | 0.972 | DoS |
+| Fuzzers | 2,813 | 37.2% | **6.6%** (5.8-7.6) | 0.849 | Exploits |
+| Reconnaissance | 1,263 | 99.4% | **73.1%** (70.6-75.5) | 0.985 | Shellcode |
+| Exploits | 3,818 | 92.9% | **79.0%** (77.7-80.3) | 0.981 | DoS |
+| Analysis | 67 | 11.9% | **0.0%** (0.0-5.4) | 0.789 | - |
+| DoS | 544 | 89.2% | **84.7%** (81.5-87.5) | 0.987 | Exploits |
+| Backdoor | 52 | 90.4% | **88.5%** (77.0-94.6) | 0.995 | Exploits |
+| Worms | 24 | 100.0% | **100.0%** (86.2-100.0) | 0.999 | Exploits |
+
+**What it shows:**
+
+- **Not having seen a family costs a third of detection.** With each
+  family held out of its own fold, 4,927 of 9,890 attack test rows are
+  detected (49.8%), against 77.5% when every family is in training.
+- **Families that resemble another family survive; families with their
+  own signature do not.** Worms 100.0% → 100.0%, Backdoor 90.4% → 88.5%, DoS 89.2% → 84.7% and
+  Exploits 92.9% → 79.0% stay detected, Reconnaissance 99.4% → 73.1% partly, and the alerts are typed as the
+  neighbouring family (DoS and Exploits as each other, Reconnaissance
+  mostly as Shellcode). Generic 98.4% → 15.9%, Fuzzers 37.2% → 6.6%,
+  Shellcode 83.4% → 44.2% and Analysis 11.9% → 0.0% are largely missed.
+- **It is resemblance, not memorisation.** No held-out test row has an
+  exact feature-vector match anywhere in its fold's training data (the
+  split rebuild above removed cross-split duplicates).
+- **The ranking survives where the threshold does not.** Never-seen
+  families still rank above benign traffic (AUROC 0.79-0.999): Generic
+  reaches 0.86 yet only 15.9% clears the 1%-FPR threshold. An unseen
+  family scores above most benign flows but not above the benign tail
+  where the operating point sits.
+- **The folds are otherwise intact.** Test benign FPR is
+  1.1%-1.2% in every fold, and detection of the families a fold *did*
+  see is within 0.3 points of the reference on the same rows. The
+  exception is informative: without Fuzzers, detection of the rest rises
+  from 93.6% to 96.6%. Fuzzers is the family that crowds the benign
+  boundary.
+
+**Limits.** "Never seen" is generous here. All nine families come from one
+traffic generator on one 2015 testbed, sharing its hosts, network and
+timing, so this is an upper bound on how well the model meets a genuinely
+new attack. The real-Zeek lab below shows what happens on a new network:
+nothing is detected. One seed; the intervals cover test sampling only, not
+retraining variance, and they are wide for the rare families (Worms 24
+rows, Backdoor 52, Analysis 67).
 
 ## Real Zeek, real packets: lab benchmark
 
@@ -512,13 +577,13 @@ What the evidence above says is unsolved, and the experiment each one
 needs. Listed so nobody has to infer them from caveats.
 
 1. **The classifier does not transfer to a new network** (0 of 4,617 lab
-   attack flows). The honest next step is a *leave-one-attack-out* study:
-   generate varied lab traffic across several host pairs, train on
-   UNSW-NB15 plus three attack styles and benign site traffic, and test on
-   the held-out fourth. Training on lab attacks and testing on the same lab
-   would be circular, which is why it is not done here. Expect features
-   that encode the testbed's latency and volume (`sload`, `dload`,
-   `sinpkt`, `dinpkt`) to be the first to go.
+   attack flows), and even within UNSW-NB15 it misses families it never
+   trained on unless they resemble one it did (49.8% vs 77.5% detection,
+   leave-one-attack-out above). Measuring and closing the network gap
+   needs labelled traffic from a second network (item 4): training on lab
+   attacks and testing on the same lab would be circular, which is why it
+   is not done here. Expect features that encode the testbed's latency and
+   volume (`sload`, `dload`, `sinpkt`, `dinpkt`) to be the first to go.
 2. **No measured false-positive rate on real benign traffic.** The lab has
    one benign host pair. The scan test's alpha is a per-walk bound under
    its model assumptions, and the classifier's 1.09% FPR is on UNSW-NB15.
@@ -538,11 +603,12 @@ needs. Listed so nobody has to infer them from caveats.
 drift-anchor/
 +-- data/                            # original CSVs (never modified) + processed/
 +-- models/                          # encoders, scaler, levels/<level>.ubj, bundles/<version>/
-+-- results/                         # EVALUATION.md, eval_v2.json, v1 metrics, audits
++-- results/                         # EVALUATION.md, eval_v2.json, leave_one_out.json, zeek_lab.json, audits
 +-- src/
 |   +-- config.py                    # paths, feature tiers, ablation ladder, LIVE_FEATURES
 |   +-- data_audit.py / rebuild_split.py / preprocess.py
 |   +-- train_select.py              # v2: train all levels, select+threshold+calibrate on val
+|   +-- leave_one_out.py             # unseen-family study: hold each attack family out in turn
 |   +-- report_eval.py               # eval_v2.json -> results/EVALUATION.md
 |   +-- train_baseline.py            # v1 ablation (history; Worms fingerprint analysis)
 |   +-- export_bundle.py             # level -> serving bundle (+ decision, drift reference)
@@ -570,6 +636,7 @@ python -m src.rebuild_split              # clean + re-split
 python -m src.preprocess                 # encode + scale (fit on train only)
 python -m src.train_select               # ~10 min on CPU: all levels, honest selection
 python -m src.report_eval                # results/EVALUATION.md
+python -m src.leave_one_out              # ~15 min: results/leave_one_out.json
 python -m pytest -q                      # parity tests run when artifacts exist
 ```
 
