@@ -71,6 +71,7 @@ def fit_xgb(Xtr, ytr, wtr, Xva, yva, eta: float, max_depth: int, seed: int):
     def predict(X):
         return np.asarray(booster.predict(xgb.DMatrix(X), iteration_range=(0, booster.best_iteration + 1))
                           ).reshape(len(X), NUM_CLASSES)
+    predict.booster = booster  # for callers that keep the model
     return predict, {"best_iteration": int(booster.best_iteration)}
 
 
