@@ -7,15 +7,22 @@ Real Zeek on real packets: how does the served model see lab traffic?
 Everything runs in throwaway containers on a private Docker network, from
 pinned official images only (python, alpine, zeek/zeek):
 
-  1. A web server (python http.server) with a few files, and tcpdump
-     capturing in the server's own network namespace — so the capture sees
-     exactly the traffic a sensor in front of that host would see.
-  2. Phases, each captured to its own pcap so its flows are labelled by
-     construction:
-       baseline  benign web fetches (index, a 2 MB file, small files, 404s)
-       benign    the same mix again, later: a second, independent benign window
-       scan      nmap SYN scan of ports 1-1024, then a version probe of the
-                 open port (Reconnaissance in UNSW-NB15 terms)
+  1. A server (python http.server with a few files, plus sshd with a random
+     per-run password), and tcpdump capturing in the server's own network
+     namespace — so the capture sees exactly the traffic a sensor in front
+     of that host would see.
+  2. Phases, each captured to its own pcap from a fresh client container, so
+     its flows are labelled by construction:
+       baseline        benign web fetches (index, a 2 MB file, small files, 404s)
+       benign          the same mix again, later: an independent benign window
+       scan            nmap SYN scan of ports 1-1024, then a version probe of
+                       the open port (Reconnaissance in UNSW-NB15 terms)
+       web_scan        nikto web vulnerability scan, 90 s (Reconnaissance /
+                       Fuzzers / Exploits territory)
+       http_flood      ab, 2,000 requests at concurrency 50 (DoS territory)
+       ssh_bruteforce  hydra, 120 wrong passwords over SSH (the real password
+                       is random per run and not in the list); UNSW-NB15 has no
+                       brute-force class, so this is out of the training scope
   3. Zeek reads each pcap and writes conn.log.
   4. The repo's own parser and FlowFeatureExtractor turn conn.log into
      FLOW_FEATURES_V1 messages — the code the sensor runs — and the release's
@@ -32,6 +39,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -58,16 +67,29 @@ RUN = uuid.uuid4().hex[:8]
 NET = f"da-lab-{RUN}"
 SERVER = f"da-lab-server-{RUN}"
 CAPTURE = f"da-lab-capture-{RUN}"
-TOOLS_IMAGE = "da-lab-tools:1"
+TOOLS_IMAGE = "da-lab-tools:2"
+SERVER_IMAGE = "da-lab-server:1"
 IMAGES = {"server": "python:3.12-alpine", "base": "alpine:3.23.8", "zeek": "zeek/zeek:9.0.1"}
 PSI_MAJOR = 0.25
+TOOL_PACKAGES = ("curl", "nmap", "nmap-scripts", "tcpdump", "hydra", "nikto", "apache2-utils")
 
+# Built locally before any capture starts, so no package download ever
+# appears in a pcap.
 TOOLS_DOCKERFILE = f"""FROM {IMAGES['base']}
-RUN apk add --no-cache curl nmap nmap-scripts tcpdump
+RUN apk add --no-cache {' '.join(TOOL_PACKAGES)}
+"""
+# PerSourcePenalties (OpenSSH >= 9.8, on by default) starts refusing a source
+# after repeated failed logins. That is a defence working, but it cut hydra
+# off a third of the way through its list, so the capture held a fraction of
+# a brute force. Off here, so the phase is the attack the report says it is.
+SERVER_DOCKERFILE = f"""FROM {IMAGES['server']}
+RUN apk add --no-cache openssh-server && ssh-keygen -A && adduser -D lab \\
+ && echo "PerSourcePenalties no" >> /etc/ssh/sshd_config
 """
 
 SERVER_SETUP = (
-    "mkdir -p /srv && cd /srv && head -c 2097152 /dev/urandom > big.bin "
+    'echo "lab:$LAB_PW" | chpasswd && /usr/sbin/sshd '
+    "&& mkdir -p /srv && cd /srv && head -c 2097152 /dev/urandom > big.bin "
     "&& head -c 20000 /dev/urandom > page.bin && echo ok > index.html "
     "&& exec python -m http.server 8080"
 )
@@ -87,6 +109,15 @@ PHASES = {
     "baseline": BENIGN,
     "benign": BENIGN,
     "scan": f"nmap -sS -T4 -p 1-1024 {SERVER} && nmap -sV -p 8080 {SERVER}",
+    # The tools exit non-zero when they "find" something or the target sheds
+    # load; that is the attack working, not the lab failing. A missing tool
+    # still fails the phase (`command -v` first), and an empty capture fails
+    # the run, so `|| true` cannot hide a broken phase.
+    "web_scan": ("command -v nikto.pl >/dev/null && "
+                 f"{{ nikto.pl -h http://{SERVER}:8080 -maxtime 90s -nointeractive -ask no || true; }}"),
+    "http_flood": f"command -v ab >/dev/null && {{ ab -q -r -n 2000 -c 50 http://{SERVER}:8080/ || true; }}",
+    "ssh_bruteforce": ("command -v hydra >/dev/null && seq 1 120 | sed 's/^/guess-/' > /tmp/pw && "
+                       f"{{ hydra -l lab -P /tmp/pw -t 4 -I ssh://{SERVER} || true; }}"),
 }
 
 
@@ -102,12 +133,22 @@ def provenance() -> dict:
     """Exactly what produced the numbers: image digests and tool versions."""
     digests = {name: docker("image", "inspect", "--format", "{{index .RepoDigests 0}}", image, output=True)
                for name, image in IMAGES.items()}
+    names = "|".join(TOOL_PACKAGES)
     tools = docker("run", "--rm", TOOLS_IMAGE, "sh", "-c",
-                   "apk list --installed 2>/dev/null | grep -E '^(curl|nmap|tcpdump)-[0-9]'", output=True)
+                   f"apk list --installed 2>/dev/null | grep -E '^({names})-[0-9]'", output=True)
+    sshd = docker("run", "--rm", SERVER_IMAGE, "sh", "-c",
+                  "apk list --installed 2>/dev/null | grep -E '^openssh-server-[0-9]'", output=True)
     zeek = docker("run", "--rm", IMAGES["zeek"], "zeek", "--version", output=True)
-    python = docker("run", "--rm", IMAGES["server"], "python", "--version", output=True)
+    python = docker("run", "--rm", SERVER_IMAGE, "python", "--version", output=True)
     return {"image_digests": digests, "tools_image_packages": sorted(tools.splitlines()),
-            "zeek": zeek, "server_python": python}
+            "server_image_packages": sshd.splitlines(), "zeek": zeek, "server_python": python}
+
+
+def build_image(tag: str, dockerfile: str) -> None:
+    built = subprocess.run(["docker", "build", "-q", "-t", tag, "-"], input=dockerfile,
+                           text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if built.returncode != 0:
+        raise SystemExit(f"docker build of {tag} failed:\n{built.stderr.strip()}")
 
 
 def cleanup() -> None:
@@ -116,7 +157,32 @@ def cleanup() -> None:
     docker("network", "rm", NET, check=False)
 
 
-def capture_phase(name: str, command: str, out_dir: Path) -> Path:
+# A phase only counts if its tool says the attack actually ran: a tool can
+# connect and then give up, and a non-empty capture would still look like an
+# attack. The matching line is kept in the report as evidence.
+EVIDENCE = {
+    "scan": r"Nmap done: 1 IP address \(1 host up\)",
+    "web_scan": r"\d+ requests?: \d+ error",
+    "http_flood": r"Complete requests:\s+\d+",
+    # "0 of 1 target completed" means hydra gave up: not a finished attack.
+    "ssh_bruteforce": r"1 of 1 target (successfully )?completed, \d+ valid passwords? found",
+}
+
+
+def tool_evidence(phase: str, output: str) -> str | None:
+    pattern = EVIDENCE.get(phase)
+    if pattern is None:
+        return None
+    match = re.search(pattern, output)
+    if not match:
+        tail = "\n".join(output.strip().splitlines()[-15:])
+        raise SystemExit(f"phase {phase}: the tool did not report a completed attack; last output:\n{tail}")
+    line_start = output.rfind("\n", 0, match.start()) + 1
+    line_end = output.find("\n", match.end())
+    return output[line_start:line_end if line_end >= 0 else None].strip()
+
+
+def capture_phase(name: str, command: str, out_dir: Path) -> tuple[Path, str]:
     """Run one client phase while tcpdump records the server's interface."""
     docker("run", "-d", "--name", CAPTURE, "--network", f"container:{SERVER}",
            "--cap-add", "NET_RAW", "--cap-add", "NET_ADMIN",
@@ -124,11 +190,12 @@ def capture_phase(name: str, command: str, out_dir: Path) -> Path:
            "tcpdump", "-i", "eth0", "-U", "-w", f"/out/{name}.pcap",
            "not arp and not port 53")
     time.sleep(2)  # let tcpdump attach before the first packet
-    docker("run", "--rm", "--network", NET, TOOLS_IMAGE, "sh", "-c", command)
+    output = docker("run", "--rm", "--network", NET, TOOLS_IMAGE, "sh", "-c", f"{{ {command}; }} 2>&1",
+                    output=True)
     time.sleep(2)  # let the last FIN/RST land
     docker("stop", "-t", "5", CAPTURE)  # SIGTERM: tcpdump flushes and closes the file
     docker("rm", CAPTURE)
-    return out_dir / f"{name}.pcap"
+    return out_dir / f"{name}.pcap", output
 
 
 def zeek_conn_log(pcap: Path) -> Path:
@@ -201,21 +268,25 @@ def main() -> int:
     out_dir = (DATA_DIR / "lab" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")).resolve()
     out_dir.mkdir(parents=True)
 
-    print("building lab tools image (curl, nmap, tcpdump on alpine)...")
+    print("building lab images (server with sshd; client tools)...")
     for image in IMAGES.values():
         docker("pull", "-q", image)
-    built = subprocess.run(["docker", "build", "-q", "-t", TOOLS_IMAGE, "-"], input=TOOLS_DOCKERFILE,
-                           text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    if built.returncode != 0:
-        raise SystemExit(f"docker build failed:\n{built.stderr.strip()}")
+    build_image(TOOLS_IMAGE, TOOLS_DOCKERFILE)
+    build_image(SERVER_IMAGE, SERVER_DOCKERFILE)
     phases: dict[str, tuple[dict, list[dict], np.ndarray]] = {}
     try:
         docker("network", "create", NET)
-        docker("run", "-d", "--name", SERVER, "--network", NET, IMAGES["server"], "sh", "-c", SERVER_SETUP)
+        # Random per run and never in the brute-force list: every guess fails.
+        docker("run", "-d", "--name", SERVER, "--network", NET, "-e", f"LAB_PW={secrets.token_urlsafe(24)}",
+               SERVER_IMAGE, "sh", "-c", SERVER_SETUP)
         time.sleep(3)
         for phase, command in PHASES.items():
             print(f"phase {phase}: capturing...")
-            phases[phase] = score_phase(zeek_conn_log(capture_phase(phase, command, out_dir)), phase, bundle)
+            pcap, output = capture_phase(phase, command, out_dir)
+            evidence = tool_evidence(phase, output)
+            phases[phase] = score_phase(zeek_conn_log(pcap), phase, bundle)
+            if evidence:
+                phases[phase][0]["tool_evidence"] = evidence
     finally:
         cleanup()
 
