@@ -160,12 +160,71 @@ def _tsresol(idb_body: bytes, endian: str) -> float:
 
 
 def _pcapng_packets(f):
-    endian, tsresol = "<", 1e-6
+    endian, tsresols = "<", []   # one resolution per interface, in interface-block order
     while True:
         pre = f.read(8)
         if len(pre) < 8:
             return
-        if pre[:4] == PCAPNG_MAGIC:  # a section header sets the byte order of what follows
+        if pre[:4] == PCAPNG_MAGIC:  # a section header sets the byte order, and restarts interfaces
+            bom = f.read(4)
+            f.seek(-4, 1)
+            endian = "<" if bom == b"\x4d\x3c\x2b\x1a" else ">"
+            tsresols = []
+        btype, length = struct.unpack(endian + "II", pre)
+        if length < 12 or length % 4:
+            return
+        rest = f.read(length - 8)
+        if len(rest) < length - 8:
+            return
+        if btype == PCAPNG_IDB:
+            tsresols.append(_tsresol(rest[:length - 12], endian))
+        elif btype == PCAPNG_EPB:
+            iface, tsh, tsl, cap_len = struct.unpack(endian + "IIII", rest[0:16])
+            res = tsresols[iface] if iface < len(tsresols) else 1e-6
+            yield ((tsh << 32) | tsl) * res, rest[20:20 + cap_len]
+        elif btype == PCAPNG_SPB:
+            yield 0.0, rest[4:length - 12]
+
+
+# ─── raw records, for passing a capture through unchanged ────────────────────
+
+def records(path: Path):
+    """(raw record bytes, packet bytes or None) for every record, in order,
+    stopping at a truncated one. Preserves the file's own framing and link
+    type for captures that do not need repair."""
+    with open(path, "rb") as f:
+        magic = f.read(4)
+        f.seek(0)
+        if magic == PCAPNG_MAGIC:
+            yield from _pcapng_records(f)
+        else:
+            yield from _pcap_records(f)
+
+
+def _pcap_records(f):
+    header = f.read(24)
+    if len(header) < 24:
+        return
+    endian = "<" if header[:4] in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
+    yield header, None
+    while True:
+        rec = f.read(16)
+        if len(rec) < 16:
+            return
+        incl = struct.unpack(endian + "IIII", rec)[2]
+        data = f.read(incl)
+        if len(data) < incl:
+            return
+        yield rec + data, data
+
+
+def _pcapng_records(f):
+    endian = "<"
+    while True:
+        pre = f.read(8)
+        if len(pre) < 8:
+            return
+        if pre[:4] == PCAPNG_MAGIC:
             bom = f.read(4)
             f.seek(-4, 1)
             endian = "<" if bom == b"\x4d\x3c\x2b\x1a" else ">"
@@ -175,13 +234,24 @@ def _pcapng_packets(f):
         rest = f.read(length - 8)
         if len(rest) < length - 8:
             return
-        if btype == PCAPNG_IDB:
-            tsresol = _tsresol(rest[:length - 12], endian)
-        elif btype == PCAPNG_EPB:
-            tsh, tsl, cap_len = struct.unpack(endian + "III", rest[4:16])
-            yield ((tsh << 32) | tsl) * tsresol, rest[20:20 + cap_len]
+        data = None
+        if btype == PCAPNG_EPB:
+            data = rest[20:20 + struct.unpack(endian + "I", rest[12:16])[0]]
         elif btype == PCAPNG_SPB:
-            yield 0.0, rest[4:length - 12]
+            data = rest[4:length - 12]
+        yield pre + rest, data
+
+
+def _dedupe_share(digests):
+    """(duplicate count, total) for a stream of per-packet digests, a duplicate
+    being one seen among the previous DUP_WINDOW packets."""
+    recent: deque[bytes] = deque(maxlen=DUP_WINDOW)
+    dups = total = 0
+    for d in digests:
+        total += 1
+        dups += d in recent
+        recent.append(d)
+    return dups, total
 
 
 # ─── framing: Ethernet, or Windows pktmon's native 802.11 ────────────────────
@@ -234,48 +304,80 @@ def detect_framing(path: Path, sample: int = 4000) -> str:
 PCAP_ETHERNET_HEADER = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 262144, 1)
 
 
+def _digest(data: bytes) -> bytes:
+    return hashlib.blake2b(data, digest_size=16).digest()
+
+
 def normalize(src: Path, dst: Path) -> dict:
-    """Write dst as a classic Ethernet pcap Zeek can read: convert native
-    802.11 to Ethernet when that is the framing, carry real timestamps, and
-    drop repeated packet copies when they fill the capture (pktmon logs a
-    packet once per driver edge without --comp nics). Two passes: measure,
-    then write."""
+    """Write dst as a capture Zeek can read. A Windows pktmon Wi-Fi capture
+    (native 802.11 mislabelled as Ethernet) is converted frame by frame to a
+    classic Ethernet pcap; every other capture is passed through with its own
+    link type untouched, so Zeek handles it exactly as it would the original.
+    Repeated packet copies are dropped when they fill the capture (pktmon
+    logs a packet once per driver edge without --comp nics)."""
     framing = detect_framing(src)
-    convert = dot11_to_ethernet if framing == "802.11" else (lambda d: d if _is_ethernet_ip(d) else None)
+    if framing == "802.11":
+        return {"framing": framing, **_convert_dot11(src, dst)}
+    return {"framing": framing, **_passthrough(src, dst)}
 
-    def frames():
-        for ts, data in read_packets(src):
-            yield ts, convert(data)
 
-    packets = dups = dropped = 0
+def _convert_dot11(src: Path, dst: Path) -> dict:
+    """802.11 -> classic Ethernet pcap, carrying real timestamps. Duplicates
+    are judged on the *original* frame, which still carries the 802.11
+    sequence and retry fields, so two distinct packets with identical IP
+    bytes are not mistaken for copies. Two passes: measure, then write."""
+    dropped = dups = packets = 0
     recent: deque[bytes] = deque(maxlen=DUP_WINDOW)
-    for _, eth in frames():
-        if eth is None:
+    for _, frame in read_packets(src):
+        if dot11_to_ethernet(frame) is None:
             dropped += 1
             continue
         packets += 1
-        digest = hashlib.blake2b(eth, digest_size=16).digest()
-        dups += digest in recent
-        recent.append(digest)
-    share = dups / max(packets, 1)
-    dedupe = share > DUP_SHARE_TO_DEDUPE
+        d = _digest(frame)
+        dups += d in recent
+        recent.append(d)
+    dedupe = dups / max(packets, 1) > DUP_SHARE_TO_DEDUPE
 
     recent.clear()
     with open(dst, "wb") as g:
         g.write(PCAP_ETHERNET_HEADER)
-        for ts, eth in frames():
+        for ts, frame in read_packets(src):
+            eth = dot11_to_ethernet(frame)
             if eth is None:
                 continue
-            digest = hashlib.blake2b(eth, digest_size=16).digest()
-            is_dup = digest in recent
-            recent.append(digest)
+            d = _digest(frame)
+            is_dup = d in recent
+            recent.append(d)
             if dedupe and is_dup:
                 continue
             sec = int(ts)
             usec = min(int((ts - sec) * 1e6), 999_999)
             g.write(struct.pack("<IIII", sec, usec, len(eth), len(eth)) + eth)
-    return {"framing": framing, "packets": packets, "frames_dropped_no_ip": dropped,
-            "duplicate_share": round(share, 4), "deduplicated": dedupe,
+    return {"packets": packets, "frames_dropped_no_ip": dropped,
+            "duplicate_share": round(dups / max(packets, 1), 4), "deduplicated": dedupe,
+            "packets_kept": packets - (dups if dedupe else 0)}
+
+
+def _passthrough(src: Path, dst: Path) -> dict:
+    """Copy the capture unchanged but for a truncated tail and, if they fill
+    it, repeated packet copies — preserving its own link type so Zeek reads
+    whatever framing it declares (Ethernet, Linux cooked, ...)."""
+    dups, packets = _dedupe_share(_digest(d) for _, d in records(src) if d is not None)
+    dedupe = dups / max(packets, 1) > DUP_SHARE_TO_DEDUPE
+
+    recent: deque[bytes] = deque(maxlen=DUP_WINDOW)
+    with open(dst, "wb") as g:
+        for raw, data in records(src):
+            if data is None:
+                g.write(raw)
+                continue
+            d = _digest(data)
+            is_dup = d in recent
+            recent.append(d)
+            if not (dedupe and is_dup):
+                g.write(raw)
+    return {"packets": packets, "frames_dropped_no_ip": 0,
+            "duplicate_share": round(dups / max(packets, 1), 4), "deduplicated": dedupe,
             "packets_kept": packets - (dups if dedupe else 0)}
 
 

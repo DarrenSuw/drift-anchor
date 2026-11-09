@@ -18,11 +18,13 @@ def _eth(payload: bytes, ethertype: int = 0x0800) -> bytes:
     return b"\x11" * 6 + b"\x22" * 6 + struct.pack(">H", ethertype) + payload
 
 
-def _dot11(payload: bytes, ethertype: int = 0x0800, protected: bool = False, qos: bool = False) -> bytes:
+def _dot11(payload: bytes, ethertype: int = 0x0800, protected: bool = False, qos: bool = False,
+           seq: int = 0) -> bytes:
     """An 802.11 data frame carrying LLC/SNAP + payload (addr1=aa, addr2=bb)."""
     fc0 = (8 if qos else 0) << 4 | (2 << 2)      # subtype 8 (QoS) or 0 (data), type 2 (data)
     fc1 = (1 << 6) if protected else 0
-    hdr = struct.pack("BB", fc0, fc1) + b"\x00\x00" + b"\xaa" * 6 + b"\xbb" * 6 + b"\xcc" * 6 + b"\x00\x00"
+    hdr = (struct.pack("BB", fc0, fc1) + b"\x00\x00" + b"\xaa" * 6 + b"\xbb" * 6 + b"\xcc" * 6
+           + struct.pack("<H", seq))             # sequence control
     if qos:
         hdr += b"\x00\x00"
     snap = b"\xaa\xaa\x03\x00\x00\x00" + struct.pack(">H", ethertype)
@@ -106,13 +108,50 @@ def test_detect_framing(tmp_path):
 
 
 def test_normalize_converts_wifi_and_drops_non_ip(tmp_path):
-    frames = [_dot11(b"PAYLOAD%d" % i) for i in range(5)] + [_dot11(b"ENC", protected=True), _mgmt()]
+    frames = [_dot11(b"PAYLOAD%d" % i, seq=i) for i in range(5)] + [_dot11(b"ENC", protected=True), _mgmt()]
     src, dst = tmp_path / "w.pcapng", tmp_path / "e.pcap"
     _pcapng(src, frames, times=[1_000_000] * 7)
     info = ic.normalize(src, dst)
     assert info["framing"] == "802.11" and info["packets"] == 5 and info["frames_dropped_no_ip"] == 2
     out = list(ic.read_packets(dst))
     assert out[0] == (1.0, b"\xaa" * 6 + b"\xbb" * 6 + b"\x08\x00" + b"PAYLOAD0")   # Ethernet, ts carried
+
+
+def test_distinct_wifi_packets_with_the_same_ip_bytes_are_kept(tmp_path):
+    # identical IP payload, different 802.11 sequence numbers: separate packets
+    frames = [_dot11(b"SAME", seq=i) for i in range(10)]
+    src, dst = tmp_path / "w.pcapng", tmp_path / "e.pcap"
+    _pcapng(src, frames)
+    info = ic.normalize(src, dst)
+    assert not info["deduplicated"] and info["packets_kept"] == 10
+    assert len(list(ic.read_packets(dst))) == 10
+
+
+def test_a_non_wifi_capture_passes_through_with_its_link_type(tmp_path):
+    # a Linux cooked (SLL, link type 113) capture: not Ethernet, not 802.11
+    src, dst = tmp_path / "sll.pcap", tmp_path / "out.pcap"
+    sll = [struct.pack(">HHH", 0, 1, 6) + b"\x00" * 10 + b"payload%d" % i for i in range(5)]
+    with open(src, "wb") as f:
+        f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 113))   # LINKTYPE_LINUX_SLL
+        for i, p in enumerate(sll):
+            f.write(struct.pack("<IIII", i, 0, len(p), len(p)) + p)
+    info = ic.normalize(src, dst)
+    assert info["framing"] == "ethernet" and info["frames_dropped_no_ip"] == 0
+    assert dst.read_bytes() == src.read_bytes()        # untouched: link type 113 preserved for Zeek
+
+
+def test_per_interface_timestamp_resolution(tmp_path):
+    # two interfaces: iface 0 microsecond (default), iface 1 nanosecond (if_tsresol=9)
+    p = tmp_path / "multi.pcapng"
+    idb_us = _block(1, struct.pack("<HHI", 1, 0, 65535))
+    idb_ns = _block(1, struct.pack("<HHI", 1, 0, 65535) + struct.pack("<HH", 9, 1) + bytes([9, 0, 0, 0]))
+    frame = _eth(b"x")
+    epb0 = _block(6, struct.pack("<IIIII", 0, 0, 2_000_000, len(frame), len(frame)) + frame)   # iface0: 2.0s
+    epb1 = _block(6, struct.pack("<IIIII", 1, 0, 2_000_000, len(frame), len(frame)) + frame)   # iface1: 0.002s
+    with open(p, "wb") as f:
+        f.write(_block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1)))
+        f.write(idb_us + idb_ns + epb0 + epb1)
+    assert [round(t, 6) for t, _ in ic.read_packets(p)] == [2.0, 0.002]
 
 
 # ─── duplicate removal (inside normalize) ────────────────────────────────────
