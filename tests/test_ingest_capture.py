@@ -1,4 +1,4 @@
-"""scripts/ingest_capture.py: capture parsing, duplicate removal, sensor ids, ledger."""
+"""scripts/ingest_capture.py: packet reading, Wi-Fi conversion, dedup, sensor ids, ledger."""
 import importlib.util
 import struct
 from pathlib import Path
@@ -11,11 +11,36 @@ ic = importlib.util.module_from_spec(_spec_file)
 _spec_file.loader.exec_module(ic)
 
 
-def _pcap(path: Path, packets, truncate_last: bool = False, repeat: int = 1) -> None:
+# ─── capture builders ────────────────────────────────────────────────────────
+
+def _eth(payload: bytes, ethertype: int = 0x0800) -> bytes:
+    """An Ethernet/IPv4-looking frame: dst, src, ethertype, payload."""
+    return b"\x11" * 6 + b"\x22" * 6 + struct.pack(">H", ethertype) + payload
+
+
+def _dot11(payload: bytes, ethertype: int = 0x0800, protected: bool = False, qos: bool = False,
+           seq: int = 0) -> bytes:
+    """An 802.11 data frame carrying LLC/SNAP + payload (addr1=aa, addr2=bb)."""
+    fc0 = (8 if qos else 0) << 4 | (2 << 2)      # subtype 8 (QoS) or 0 (data), type 2 (data)
+    fc1 = (1 << 6) if protected else 0
+    hdr = (struct.pack("BB", fc0, fc1) + b"\x00\x00" + b"\xaa" * 6 + b"\xbb" * 6 + b"\xcc" * 6
+           + struct.pack("<H", seq))             # sequence control
+    if qos:
+        hdr += b"\x00\x00"
+    snap = b"\xaa\xaa\x03\x00\x00\x00" + struct.pack(">H", ethertype)
+    return hdr + snap + payload
+
+
+def _mgmt() -> bytes:
+    return struct.pack("BB", 0x00, 0x00) + b"\x00" * 30   # type 0 (management): no IP
+
+
+def _pcap(path: Path, packets, truncate_last: bool = False, repeat: int = 1, times=None) -> None:
+    times = times or [(i, 0) for i in range(len(packets))]
     with open(path, "wb") as f:
-        f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
-        for i, data in enumerate(packets):
-            f.write((struct.pack("<IIII", i, 0, len(data), len(data)) + data) * repeat)
+        f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))  # Ethernet, microsecond
+        for (sec, frac), data in zip(times, packets):
+            f.write((struct.pack("<IIII", sec, frac, len(data), len(data)) + data) * repeat)
         if truncate_last:
             f.write(struct.pack("<IIII", 99, 0, 100, 100) + b"x" * 10)
 
@@ -26,53 +51,129 @@ def _block(btype: int, body: bytes) -> bytes:
     return struct.pack("<II", btype, n) + body + struct.pack("<I", n)
 
 
-def _pcapng(path: Path, packets, truncate_last: bool = False, repeat: int = 1) -> None:
+def _pcapng(path: Path, packets, truncate_last: bool = False, repeat: int = 1, times=None) -> None:
+    times = times or list(range(len(packets)))   # timestamp ticks (default resolution 1e-6)
     with open(path, "wb") as f:
-        f.write(_block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1)))
-        f.write(_block(1, struct.pack("<HHI", 1, 0, 65535)))
-        for i, data in enumerate(packets):
-            f.write(_block(6, struct.pack("<IIIII", 0, 0, i, len(data), len(data)) + data) * repeat)
+        f.write(_block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1)))  # section header
+        f.write(_block(1, struct.pack("<HHI", 1, 0, 65535)))                     # interface: Ethernet
+        for tsl, data in zip(times, packets):
+            f.write(_block(6, struct.pack("<IIIII", 0, 0, tsl, len(data), len(data)) + data) * repeat)
         if truncate_last:
             f.write(_block(6, struct.pack("<IIIII", 0, 0, 9, 3, 3) + b"abc")[:-6])
 
 
-PKTS = [bytes([i]) * (20 + i) for i in range(10)]
+IP = [_eth(bytes([i]) * (20 + i)) for i in range(10)]
 
+
+# ─── reading packets ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("writer", [_pcap, _pcapng])
-def test_records_read_every_packet_and_stop_at_a_truncated_one(tmp_path, writer):
+def test_read_packets_reads_all_and_stops_at_a_truncated_one(tmp_path, writer):
     p = tmp_path / "c"
-    writer(p, PKTS, truncate_last=True)
-    got = [d for _, d in ic.records(p) if d is not None]
-    assert got == PKTS
+    writer(p, IP, truncate_last=True)
+    assert [d for _, d in ic.read_packets(p)] == IP
 
+
+def test_pcapng_timestamps_use_the_interface_resolution(tmp_path):
+    p = tmp_path / "c"
+    _pcapng(p, IP[:2], times=[1_000_000, 2_500_000])   # ticks at the default 1e-6
+    assert [t for t, _ in ic.read_packets(p)] == [1.0, 2.5]
+
+
+def test_pcap_microsecond_timestamps(tmp_path):
+    p = tmp_path / "c"
+    _pcap(p, IP[:2], times=[(5, 250_000), (6, 0)])
+    assert [round(t, 6) for t, _ in ic.read_packets(p)] == [5.25, 6.0]
+
+
+# ─── Wi-Fi 802.11 -> Ethernet ────────────────────────────────────────────────
+
+def test_dot11_to_ethernet_unwraps_a_data_frame():
+    eth = ic.dot11_to_ethernet(_dot11(b"IPPAYLOAD", ethertype=0x0800))
+    assert eth == b"\xaa" * 6 + b"\xbb" * 6 + b"\x08\x00" + b"IPPAYLOAD"
+    assert ic.dot11_to_ethernet(_dot11(b"x", qos=True))[14:] == b"x"   # QoS header length handled
+
+
+@pytest.mark.parametrize("frame", [_dot11(b"x", protected=True), _mgmt(), b"\x08\x00short"])
+def test_dot11_to_ethernet_drops_frames_without_readable_ip(frame):
+    assert ic.dot11_to_ethernet(frame) is None
+
+
+def test_detect_framing(tmp_path):
+    w, e = tmp_path / "w", tmp_path / "e"
+    _pcapng(w, [_dot11(b"x" * 40) for _ in range(5)])
+    _pcapng(e, IP)
+    assert ic.detect_framing(w) == "802.11"
+    assert ic.detect_framing(e) == "ethernet"
+
+
+def test_normalize_converts_wifi_and_drops_non_ip(tmp_path):
+    frames = [_dot11(b"PAYLOAD%d" % i, seq=i) for i in range(5)] + [_dot11(b"ENC", protected=True), _mgmt()]
+    src, dst = tmp_path / "w.pcapng", tmp_path / "e.pcap"
+    _pcapng(src, frames, times=[1_000_000] * 7)
+    info = ic.normalize(src, dst)
+    assert info["framing"] == "802.11" and info["packets"] == 5 and info["frames_dropped_no_ip"] == 2
+    out = list(ic.read_packets(dst))
+    assert out[0] == (1.0, b"\xaa" * 6 + b"\xbb" * 6 + b"\x08\x00" + b"PAYLOAD0")   # Ethernet, ts carried
+
+
+def test_distinct_wifi_packets_with_the_same_ip_bytes_are_kept(tmp_path):
+    # identical IP payload, different 802.11 sequence numbers: separate packets
+    frames = [_dot11(b"SAME", seq=i) for i in range(10)]
+    src, dst = tmp_path / "w.pcapng", tmp_path / "e.pcap"
+    _pcapng(src, frames)
+    info = ic.normalize(src, dst)
+    assert not info["deduplicated"] and info["packets_kept"] == 10
+    assert len(list(ic.read_packets(dst))) == 10
+
+
+def test_a_non_wifi_capture_passes_through_with_its_link_type(tmp_path):
+    # a Linux cooked (SLL, link type 113) capture: not Ethernet, not 802.11
+    src, dst = tmp_path / "sll.pcap", tmp_path / "out.pcap"
+    sll = [struct.pack(">HHH", 0, 1, 6) + b"\x00" * 10 + b"payload%d" % i for i in range(5)]
+    with open(src, "wb") as f:
+        f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 113))   # LINKTYPE_LINUX_SLL
+        for i, p in enumerate(sll):
+            f.write(struct.pack("<IIII", i, 0, len(p), len(p)) + p)
+    info = ic.normalize(src, dst)
+    assert info["framing"] == "ethernet" and info["frames_dropped_no_ip"] == 0
+    assert dst.read_bytes() == src.read_bytes()        # untouched: link type 113 preserved for Zeek
+
+
+def test_per_interface_timestamp_resolution(tmp_path):
+    # two interfaces: iface 0 microsecond (default), iface 1 nanosecond (if_tsresol=9)
+    p = tmp_path / "multi.pcapng"
+    idb_us = _block(1, struct.pack("<HHI", 1, 0, 65535))
+    idb_ns = _block(1, struct.pack("<HHI", 1, 0, 65535) + struct.pack("<HH", 9, 1) + bytes([9, 0, 0, 0]))
+    frame = _eth(b"x")
+    epb0 = _block(6, struct.pack("<IIIII", 0, 0, 2_000_000, len(frame), len(frame)) + frame)   # iface0: 2.0s
+    epb1 = _block(6, struct.pack("<IIIII", 1, 0, 2_000_000, len(frame), len(frame)) + frame)   # iface1: 0.002s
+    with open(p, "wb") as f:
+        f.write(_block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1)))
+        f.write(idb_us + idb_ns + epb0 + epb1)
+    assert [round(t, 6) for t, _ in ic.read_packets(p)] == [2.0, 0.002]
+
+
+# ─── duplicate removal (inside normalize) ────────────────────────────────────
 
 @pytest.mark.parametrize("writer", [_pcap, _pcapng])
-def test_a_capture_full_of_copies_is_deduplicated_to_the_original(tmp_path, writer):
-    src, dst, ref = tmp_path / "src", tmp_path / "dst", tmp_path / "ref"
-    writer(src, PKTS, repeat=2)                 # every record logged twice, as pktmon does per driver
-    writer(ref, PKTS)
-    info = ic.prepare(src, dst)
-    assert info["deduplicated"] and info["duplicate_share"] == 0.5 and info["packets_kept"] == 10
-    assert dst.read_bytes() == ref.read_bytes()
+def test_a_capture_full_of_copies_is_deduplicated(tmp_path, writer):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    writer(src, IP, repeat=2)                 # every record logged twice, as pktmon does per driver edge
+    info = ic.normalize(src, dst)
+    assert info["framing"] == "ethernet" and info["deduplicated"]
+    assert info["duplicate_share"] == 0.5 and info["packets_kept"] == 10
+    assert [d for _, d in ic.read_packets(dst)] == IP
 
 
 def test_a_few_genuine_retransmissions_are_kept(tmp_path):
-    pkts = PKTS + [PKTS[-1]]                 # one repeat in 11 packets: under the 20% bar
     src, dst = tmp_path / "src", tmp_path / "dst"
-    _pcap(src, pkts)
-    info = ic.prepare(src, dst)
+    _pcap(src, IP + [IP[-1]])                  # one repeat in 11 packets: under the 20% bar
+    info = ic.normalize(src, dst)
     assert not info["deduplicated"] and info["packets_kept"] == 11
-    assert dst.read_bytes() == src.read_bytes()
 
 
-def test_duplicates_are_only_looked_for_nearby():
-    recs = [(b"r", p) for p in [b"a", b"b", b"c", b"a"]]
-    flags = [d for _, _, d in ic.with_duplicate_flags(recs, window=2)]
-    assert flags == [False, False, False, False]          # 'a' is 3 back: outside a window of 2
-    flags = [d for _, _, d in ic.with_duplicate_flags(recs, window=3)]
-    assert flags == [False, False, False, True]
-
+# ─── sensor ids, ledger, summary ─────────────────────────────────────────────
 
 @pytest.mark.parametrize("bad", ["e2e-home", "Home-01", "a", "home_01", "x" * 33])
 def test_sensor_ids_are_checked(bad):
@@ -102,6 +203,8 @@ def test_summary():
     assert ic.summary([]) == {"flows": 0}
 
 
+# ─── building and sending ────────────────────────────────────────────────────
+
 def _conn_log(path: Path, n: int) -> Path:
     from src.ingestion.zeek_parser import generate_test_conn_log
     generate_test_conn_log(str(path), n_rows=n)
@@ -121,6 +224,7 @@ def test_the_same_capture_twice_in_one_run_is_sent_once(tmp_path, monkeypatch, c
     cap.write_bytes(b"x")
     monkeypatch.setattr(ic, "zeek_capture", lambda p: {"source": str(p), "sha256": "h", "packets": 1,
                                                        "duplicate_share": 0.0, "deduplicated": False,
+                                                       "framing": "ethernet", "frames_dropped_no_ip": 0,
                                                        "conn_log": log})
     monkeypatch.setattr(ic, "LEDGER_DIR", tmp_path / "ledger")
     monkeypatch.setattr(ic.shutil, "which", lambda _: "docker")
