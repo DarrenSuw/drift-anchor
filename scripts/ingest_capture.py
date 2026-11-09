@@ -92,7 +92,7 @@ def _cic():
 def check_sensor_id(sensor: str) -> str:
     if sensor.startswith(SYNTHETIC_SENSOR_PREFIX):
         raise SystemExit(f"sensor ids starting {SYNTHETIC_SENSOR_PREFIX!r} are the smoke test's: they never "
-                         "alert or count. Use --smoke to send a test capture that way.")
+                         "notify or count. Use --smoke to send a test capture that way.")
     if not SENSOR_RE.match(sensor):
         raise SystemExit("sensor id: 2-32 characters, lowercase letters, digits and '-', e.g. home-01")
     return sensor
@@ -223,8 +223,13 @@ def first_ts(conn_log: Path) -> float:
     return min(stamps) if stamps else float("inf")
 
 
-def build_messages(conn_logs: list[Path], sensor: str) -> list[dict]:
-    """One extractor and one scan test across all captures, oldest first."""
+class TooManyFlows(SystemExit):
+    pass
+
+
+def build_messages(conn_logs: list[Path], sensor: str, max_flows: int | None = None) -> list[dict]:
+    """One extractor and one scan test across all captures, oldest first.
+    Stops at the first flow over max_flows, before the rest is in memory."""
     from src.ingestion.feature_extractor import FlowFeatureExtractor
     from src.ingestion.scan_detector import ThresholdRandomWalk
     from src.ingestion.zeek_parser import build_messages_from_conn_log
@@ -232,7 +237,11 @@ def build_messages(conn_logs: list[Path], sensor: str) -> list[dict]:
     extractor, trw = FlowFeatureExtractor(), ThresholdRandomWalk()
     out: list[dict] = []
     for log in sorted(conn_logs, key=first_ts):
-        out.extend(build_messages_from_conn_log(log, sensor, extractor, trw))
+        for m in build_messages_from_conn_log(log, sensor, extractor, trw):
+            if max_flows is not None and len(out) >= max_flows:
+                raise TooManyFlows(f"over --max-flows {max_flows:,} flows: send fewer captures per run, "
+                                   "or raise it knowingly (one SQS request per 10 flows)")
+            out.append(m)
     return out
 
 
@@ -287,7 +296,8 @@ def main() -> int:
     who = ap.add_mutually_exclusive_group(required=True)
     who.add_argument("--sensor", help="this capture point's id, e.g. home-01 (keep it the same every day)")
     who.add_argument("--smoke", action="store_true",
-                     help="send as a smoke-test sensor (e2e-...): scored end to end, never alerts or counts")
+                     help="send as a smoke-test sensor (e2e-...): scored end to end; its alerts are stored "
+                          "but never notify, and it never counts toward metrics or drift")
     ap.add_argument("--send", action="store_true", help="publish to the pipeline (default: dry run)")
     ap.add_argument("--force", action="store_true", help="send captures this sensor already sent")
     ap.add_argument("--max-flows", type=int, default=MAX_FLOWS)
@@ -305,9 +315,13 @@ def main() -> int:
         raise SystemExit("docker is needed to run Zeek")
 
     sent = read_ledger(sensor)
-    captures = []
+    captures, in_run = [], set()
     for p in args.captures:
         c = zeek_capture(p)
+        if c["sha256"] in in_run:
+            print(f"  {p.name}: the same capture as one already in this run; skipped")
+            continue
+        in_run.add(c["sha256"])
         if c["sha256"] in sent and not args.force:
             print(f"  {p.name}: already sent for {sensor} at {sent[c['sha256']]['sent_at']}; skipped "
                   "(--force to send again)")
@@ -320,12 +334,8 @@ def main() -> int:
         print("nothing to send")
         return 0
 
-    messages = build_messages([c["conn_log"] for c in captures], sensor)
-    s = summary(messages)
-    print(f"{sensor}: {json.dumps(s)}")
-    if len(messages) > args.max_flows:
-        raise SystemExit(f"{len(messages):,} flows is over --max-flows {args.max_flows:,}: send fewer captures "
-                         "per run, or raise it knowingly (one SQS request per 10 flows)")
+    messages = build_messages([c["conn_log"] for c in captures], sensor, max_flows=args.max_flows)
+    print(f"{sensor}: {json.dumps(summary(messages))}")
     if not args.send:
         print("dry run: nothing sent. Add --send to publish.")
         return 0

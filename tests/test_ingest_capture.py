@@ -100,3 +100,33 @@ def test_summary():
     assert s["flows"] == 2 and s["from_utc"] == "1970-01-01 00:00" and s["to_utc"] == "1970-01-01 01:00"
     assert s["services"] == {"ssl": 1, "dns": 1} and s["scan_test_detections"] == 1
     assert ic.summary([]) == {"flows": 0}
+
+
+def _conn_log(path: Path, n: int) -> Path:
+    from src.ingestion.zeek_parser import generate_test_conn_log
+    generate_test_conn_log(str(path), n_rows=n)
+    return path
+
+
+def test_flow_cap_stops_while_building(tmp_path):
+    log = _conn_log(tmp_path / "conn.log", 30)
+    assert len(ic.build_messages([log], "home-01", max_flows=1000)) > 0
+    with pytest.raises(ic.TooManyFlows, match="max-flows 5"):
+        ic.build_messages([log], "home-01", max_flows=5)
+
+
+def test_the_same_capture_twice_in_one_run_is_sent_once(tmp_path, monkeypatch, capsys):
+    log = _conn_log(tmp_path / "conn.log", 10)
+    cap = tmp_path / "day1.pcap"
+    cap.write_bytes(b"x")
+    monkeypatch.setattr(ic, "zeek_capture", lambda p: {"source": str(p), "sha256": "h", "packets": 1,
+                                                       "duplicate_share": 0.0, "deduplicated": False,
+                                                       "conn_log": log})
+    monkeypatch.setattr(ic, "LEDGER_DIR", tmp_path / "ledger")
+    monkeypatch.setattr(ic.shutil, "which", lambda _: "docker")
+    built = []
+    real = ic.build_messages
+    monkeypatch.setattr(ic, "build_messages", lambda logs, *a, **k: built.append(len(logs)) or real(logs, *a, **k))
+    monkeypatch.setattr(ic.sys, "argv", ["ingest_capture.py", "--sensor", "home-01", str(cap), str(cap)])
+    assert ic.main() == 0
+    assert built == [1] and "already in this run" in capsys.readouterr().out
