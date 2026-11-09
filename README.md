@@ -934,7 +934,40 @@ awscurl --service execute-api --region ap-southeast-1 "$(terraform output -raw a
 python scripts/export_feedback.py         # analyst verdicts -> data/feedback/labels.parquet
 python scripts/site_baseline.py --end YYYY-MM-DD --days 7 --upload   # after a week of trusted traffic
 python scripts/sensor_thresholds.py --end YYYY-MM-DD --days 7 --sensors <ids> --upload  # per-sensor thresholds
+
+# your own network as a sensor (captures you are allowed to make; see below)
+python scripts/ingest_capture.py --sensor home-01 day1.pcapng          # dry run: Zeek + summary
+python scripts/ingest_capture.py --sensor home-01 --send day1.pcapng   # publish to the pipeline
+python scripts/ingest_capture.py --smoke --send day1.pcapng            # e2e- sensor: alerts stored, never notify
 ```
+
+**Monitoring your own network.** There is no always-on sensor host; a
+capture file stands in for one. Capture only devices and a network you
+own or may monitor.
+1. **Capture.** On Windows, from an administrator terminal, the built-in
+   `pktmon`:
+   - start: `pktmon start --capture --comp nics --pkt-size 0 --file-size 2048`;
+   - then a few hours of normal use;
+   - then `pktmon stop` and `pktmon etl2pcap PktMon.etl --out day1.pcapng`.
+
+   `--comp nics` logs each packet once, and `--pkt-size 0` keeps whole
+   packets: the default 128 bytes is too little for Zeek to recognise TLS
+   or HTTP, and `service` is a model feature.
+2. **Send.** `scripts/ingest_capture.py` does what a sensor does:
+   - trims a truncated last packet;
+   - removes repeated packet copies when they fill the capture;
+   - runs the study's Zeek in docker;
+   - builds messages with one feature extractor and scan test across the
+     captures, oldest first;
+   - publishes to SQS.
+
+   It caches each capture's `conn.log` by hash, so flow ids are stable,
+   and a ledger refuses to send a capture twice. One run is capped at
+   200,000 flows, about 20,000 SQS requests, inside the free tier.
+3. **After a week:** build the site baseline and the sensor's threshold
+   from those days, as in the runbook above. The prediction log is
+   partitioned by the day flows are *scored*, so `--days` must cover the
+   days you ran `--send`, not the days you captured.
 
 **Per-sensor alert thresholds.** One threshold does not fit every sensor:
 on CSE-CIC-IDS2018 the release's false-alarms on 6.7% of ordinary hosts'
@@ -1000,7 +1033,9 @@ needs. Listed so nobody has to infer them from caveats.
 
    That network is still synthetic. A few days of real, consenting traffic,
    scored through the site-baseline and sensor-threshold workflows, is the
-   remaining measurement.
+   remaining measurement. `scripts/ingest_capture.py` sends such captures
+   into the live pipeline
+   ([how](#runbook)).
 3. **The drift alarm is not calibrated to a site.** A full port scan needs
    ~3.5% of a day to trip the 0.25 alarm, while a 9-byte longer Host
    header on every benign request trips it on one feature
@@ -1040,7 +1075,7 @@ drift-anchor/
 +-- scripts/                         # build_layer, release_model, e2e_check, export_feedback,
 |                                    # site_baseline, zeek_lab, drift_dilution, cic_ids2018,
 |                                    # cic_site_adaptation, cic_false_alarms,
-|                                    # sensor_thresholds
+|                                    # sensor_thresholds, ingest_capture
 +-- tests/                           # unit, handler, contract, drift, parity tests
 ```
 
