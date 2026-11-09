@@ -140,6 +140,33 @@ def rate(hits: int, n: int) -> dict:
     return {"flows": int(n), "hits": int(hits), "rate": hits / n if n else None, "rate_95ci": wilson_interval(hits, n)}
 
 
+def unscale(bundle, X: np.ndarray, columns: list[str], features=SHAPE) -> dict[str, np.ndarray]:
+    """Raw values (bytes, packets) of the release-scaled columns `features`."""
+    out = {}
+    for f in features:
+        k = list(bundle.scaled_columns).index(f)
+        out[f] = X[:, columns.index(f)].astype(np.float64) * bundle.scaler_scale[k] + bundle.scaler_center[k]
+    return out
+
+
+def at_host_threshold(score: np.ndarray, data: dict, fpr: float = 0.01) -> dict:
+    """A threshold set at `fpr` on the development day's host traffic, as a
+    per-sensor threshold would be: what it costs on the confirmation hosts
+    and what it still detects."""
+    from src.train_select import threshold_for_fpr
+    benign, host = data["label"] == BENIGN, np.char.startswith(data["group"], "host")
+    dev = data["day"] == DEVELOPMENT_DAY
+    t = threshold_for_fpr(score[benign & host & dev], fpr)
+    alert = score >= t
+
+    def r(m):
+        return rate(int(alert[m].sum()), int(m.sum()))
+    return {"target_fpr_on_development_hosts": fpr, "threshold": t,
+            "fpr_ordinary_hosts_confirmation": r(benign & host & ~dev),
+            "attack_detection": r(~benign),
+            "attacks": {lb: r(data["label"] == lb) for lb in sorted(set(data["label"]) - {BENIGN})}}
+
+
 def cic_report(score: np.ndarray, t: float, data: dict) -> dict:
     alert = score >= t
     benign, host = data["label"] == BENIGN, np.char.startswith(data["group"], "host")
@@ -159,7 +186,9 @@ def cic_report(score: np.ndarray, t: float, data: dict) -> dict:
         "fpr_victims_other_traffic": r(benign & (data["group"] == "victim")),
         "attack_detection": r(attack),
         "attacks": {lb: r(data["label"] == lb) for lb in sorted(set(data["label"]) - {BENIGN})},
+        # Below 0.5: the model ranks this network's attacks under its hosts' benign traffic.
         "auroc_attacks_vs_ordinary_hosts": float(roc_auc_score(attack[hosts_vs_attacks], score[hosts_vs_attacks])),
+        "at_1pct_development_host_threshold": at_host_threshold(score, data),
     }
 
 
@@ -189,8 +218,14 @@ def diagnose(bundle, data: dict, Xtr: np.ndarray, ytr: np.ndarray, columns: list
     box = shape_box(tls_alerts, columns)
     in_box = inside(Xtr, columns, box)
     mix = Counter(ATTACK_CATEGORIES[k] for k in ytr[in_box])
+    raw = unscale(bundle, tls_alerts, columns)
+    out["tls_false_alerts_shape_raw"] = {f: {f"p{q}": round(float(np.percentile(v, q)), 2) for q in (10, 50, 90)}
+                                         for f, v in raw.items()}
     out["unsw_train_flows_shaped_like_tls_alerts"] = {
         "box": "10th-90th percentile of the TLS false alerts' sbytes, dbytes, spkts, dpkts (release scaling)",
+        "box_bounds_scaled": {f: list(b) for f, b in box.items()},
+        "box_bounds_raw": {f: [out["tls_false_alerts_shape_raw"][f]["p10"], out["tls_false_alerts_shape_raw"][f]["p90"]]
+                           for f in box},
         "flows": int(in_box.sum()),
         "attack_share": float((ytr[in_box] != NORMAL).mean()) if in_box.any() else None,
         "classes": {k: v / max(int(in_box.sum()), 1) for k, v in mix.most_common()},

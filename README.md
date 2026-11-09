@@ -532,8 +532,9 @@ training fixes that. Results: [`results/cic_false_alarms.json`](results/cic_fals
   TreeSHAP), against 0.64 for `ct_dst_src_ltm` (recent connections
   between the same two hosts) and about 0.4 for each byte count.
 - **What UNSW-NB15 says about that shape:** take the 10th-90th percentile
-  of those alerts' bytes and packets each way (a median of 965 bytes up,
-  3.9 KB down). The 1,571 UNSW-NB15 training flows inside that box are
+  of those alerts' bytes and packets each way: 724-1,717 bytes and 8-11
+  packets up, 1,873-6,018 bytes and 7-12 packets down (medians: 965 bytes
+  up, 3.9 KB down). The 1,571 UNSW-NB15 training flows inside that box are
   99.2% attacks, 85% of them Exploits; the training split as a whole is
   44% attacks.
 - **So:** an ordinary HTTPS exchange barely exists in UNSW-NB15's benign
@@ -560,9 +561,15 @@ false alarms:
   That is outside the selection bar.
 - **The rule picks the control, which does not ship.** Its false alarms
   are 0.83 times the release's, short of the 0.5 needed.
-- **No threshold could fix any of them.** Every UNSW-trained model ranks
-  this network's attacks *below* its ordinary hosts' traffic: AUROC
-  0.27-0.35 with the `ct_*` counts, 0.53-0.58 without.
+- **A better threshold does not rescue any of them.**
+  - **Ranking:** with the `ct_*` counts, every model ranks this network's
+    attacks *below* its ordinary hosts' traffic (AUROC 0.27-0.35).
+    Without them it is barely better than chance (0.53-0.58).
+  - **At a site threshold:** set each model's threshold at 1% of the
+    development day's host traffic, as a per-sensor threshold would be.
+    Every model then keeps false alarms on the confirmation hosts under
+    1% (0.86-0.98%), and every one detects 0 of 1,935,304 attack flows. (The refused-connection
+    "attacks" are left out here.)
 
 **What does fix it is benign traffic from the network itself.**
 Per-sensor thresholds (6.7% to 0.9%, [runbook](#runbook)) and site
