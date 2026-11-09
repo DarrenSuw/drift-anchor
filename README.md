@@ -43,8 +43,11 @@ caught the scan the model missed).
 **An independent dataset says the same.** Run through the same Zeek
 pipeline, CSE-CIC-IDS2018 ([below](#a-second-dataset-cse-cic-ids2018-through-real-zeek))
 gets 1 alert on 2,234,214 attack flows and false alarms on 7.1% of
-ordinary hosts' traffic. The main cause is a training-data artefact: every
-TLS flow in UNSW-NB15's training split is an attack. Two labelled days
+ordinary hosts' traffic. The cause is a gap in the training data: 99% of
+UNSW-NB15's training flows shaped like an ordinary HTTPS exchange (about
+1 KB up, 4 KB down, 10 packets each way) are attacks. No change to how the
+model is trained on UNSW-NB15 alone fixes it
+([below](#why-the-false-alarms-fixes-on-unsw-nb15-alone)). Two labelled days
 from that network fix it on the server they come from: a never-seen DoS
 is detected at AUROC 1.00. They do not fix it on a server
 never labelled ([below](#does-a-little-site-data-fix-it-training-on-the-watched-network)).
@@ -478,12 +481,11 @@ is the published window it falls in.
   victims' other traffic. UNSW-NB15's test split says 1.09%.
   - That is about 1,355 false alerts per host-day of capture, and
     effectively zero precision.
-  - **The cause is a dataset artefact.** These hosts' traffic is
-    40.5% DNS and 19.6% TLS, but 64.3% of the false alerts are TLS
-    and 22.5% DNS. In UNSW-NB15's training split, every one of the
-    63 TLS (`ssl`) flows is an attack, and 36% of DNS flows are the
-    Generic attack family. So the model learned that TLS means attack, and
-    modern traffic is mostly TLS.
+  - **Most are TLS.** These hosts' traffic is 40.5% DNS and 19.6% TLS,
+    but 64.3% of the false alerts are TLS and 22.5% DNS. Every one of
+    UNSW-NB15's 63 training TLS (`ssl`) flows is an attack, which looked
+    like the cause. It is not: the label contributes little, and the
+    flows' shape does ([below](#why-the-false-alarms-fixes-on-unsw-nb15-alone)).
 - **Two "attacks" are failed connections, not attacks.** All
   105,550 SlowHTTPTest flows and all 193,360 FTP brute-force flows are
   refused connections (reset, no service; the dataset's own labels put
@@ -503,17 +505,76 @@ the way unseen values already are. That masks `ssl`, `dhcp`, rare protocols
 and states. The rule was fixed before its effect on held-out data was seen.
 - **No cost in-distribution:** on UNSW-NB15 test it detects
   77.7% against 77.5% at 1.14% against 1.11% FPR.
-- **A real but small gain here:** false alarms on the confirmation hosts
-  fall from 7.1% to 6.0%, and on the victims' other traffic from 7.1% to
-  4.3%, with detection unchanged.
-- **Why the gain is small:** with `ssl` masked, 59.1% of the candidate's
-  false alerts are still TLS flows. TLS byte and timing patterns, not
-  just the service label, look like UNSW-NB15 attacks.
+- **The gain here is not the mask's.** False alarms on the confirmation
+  hosts fall from 7.1% to 6.0%. But retraining the deployed recipe with no
+  mask at all lowers them just as far: 5.7% either way, on the same flows
+  ([below](#why-the-false-alarms-fixes-on-unsw-nb15-alone)). The difference from the release is retraining
+  variation.
 - **Not shipped:** a model that alerts on 6% of a network's traffic and
-  detects none of its attacks is not fixed by a better 6%. What this
-  network needs is training data from it, not a different mask on 2015
-  data. Changing the live release for a gain that leaves it unusable would
-  be motion, not progress.
+  detects none of its attacks is not fixed by a better 6%.
+
+## Why the false alarms? Fixes on UNSW-NB15 alone
+
+`python scripts/cic_false_alarms.py` asks why the release false-alarms on
+CSE-CIC-IDS2018's ordinary hosts, and whether any change to its UNSW-NB15
+training fixes that. Results: [`results/cic_false_alarms.json`](results/cic_false_alarms.json).
+- **Diagnosed on one day only:** the four hosts on Thu 15-02, where the TLS
+  finding came from (70,209 flows).
+- **Confirmed on the others:** the same hosts on the other four days
+  (326,071 flows), never used to choose.
+- **Fixed in advance:** the fixes, the rule that picks one and the bar for
+  shipping it are in the script, written before any fix was scored on
+  this data.
+
+**It is the flows' shape, not their label.**
+- **What pushes TLS flows to alert:** on the release's TLS false alerts,
+  the service label contributes 0.17 of the push toward "attack" (mean
+  TreeSHAP), against 0.64 for `ct_dst_src_ltm` (recent connections
+  between the same two hosts) and about 0.4 for each byte count.
+- **What UNSW-NB15 says about that shape:** take the 10th-90th percentile
+  of those alerts' bytes and packets each way: 724-1,717 bytes and 8-11
+  packets up, 1,873-6,018 bytes and 7-12 packets down (medians: 965 bytes
+  up, 3.9 KB down). The 1,571 UNSW-NB15 training flows inside that box are
+  99.2% attacks, 85% of them Exploits; the training split as a whole is
+  44% attacks.
+- **So:** an ordinary HTTPS exchange barely exists in UNSW-NB15's benign
+  traffic. No mask can teach the model what that looks like.
+
+**Three fixes, none of which works.** All are trained on UNSW-NB15 with
+the deployed protocol, each with its own threshold at 1% validation-benign
+false alarms:
+
+| Model | UNSW test detection | Host false alarms, development | Host false alarms, confirmation | Confirmation TLS flows |
+|---|---|---|---|---|
+| Release (served) | 77.5% | 7.5% | 6.8% | 18.6% |
+| Deployed recipe, retrained (control) | 77.5% | 6.4% | 5.7% | 18.4% |
+| Rare values masked (support floor) | 77.7% | 6.5% | 5.7% | 13.9% |
+| No `ct_*` counts | 68.8% | 26.4% | 27.2% | 52.3% |
+| No `ct_*`, rare values masked | 69.0% | 28.8% | 29.1% | 50.0% |
+
+- **Masking moves the false alarms; it does not remove them.** It cuts
+  false alarms on TLS flows by a quarter (18.4% to 13.9%), but non-TLS
+  ones rise from 1.8% to 3.2%, so the total is unchanged.
+- **The `ct_*` counts hold false alarms down here; they do not cause
+  them.** Without them, 27% of the hosts' flows alert. That model also
+  catches 15% of Hulk, but it loses 9 points of detection on UNSW-NB15.
+  That is outside the selection bar.
+- **The rule picks the control, which does not ship.** Its false alarms
+  are 0.83 times the release's, short of the 0.5 needed.
+- **A better threshold does not rescue any of them.**
+  - **Ranking:** with the `ct_*` counts, every model ranks this network's
+    attacks *below* its ordinary hosts' traffic (AUROC 0.27-0.35).
+    Without them it is barely better than chance (0.53-0.58).
+  - **At a site threshold:** set each model's threshold at 1% of the
+    development day's host traffic, as a per-sensor threshold would be.
+    Every model then keeps false alarms on the confirmation hosts under
+    1% (0.86-0.98%), and every one detects 0 of 1,935,304 attack flows. (The refused-connection
+    "attacks" are left out here.)
+
+**What does fix it is benign traffic from the network itself.**
+Per-sensor thresholds (6.7% to 0.9%, [runbook](#runbook)) and site
+training ([next](#does-a-little-site-data-fix-it-training-on-the-watched-network))
+both supply what UNSW-NB15 lacks.
 
 ## Does a little site data fix it? Training on the watched network
 
@@ -926,7 +987,10 @@ needs. Listed so nobody has to infer them from caveats.
    - **A design choice to settle:** whether a model meant for unlabelled
      sensors should drop the `ct_*` context features. Without them it
      transfers better to an unseen server, but catches far less of a flood
-     (52% vs 100% of Hulk).
+     (52% vs 100% of Hulk). That holds only with site labels: trained on
+     UNSW-NB15 alone, a model without them false-alarms on 27% of ordinary
+     hosts' flows, against 5.7% with them
+     ([measured](#why-the-false-alarms-fixes-on-unsw-nb15-alone)).
 2. **No false-positive rate on real benign traffic.** On a second,
    independently generated network (CSE-CIC-IDS2018's ordinary hosts):
    - the release false-alarms on 6.7% of flows on the test days;
@@ -975,7 +1039,8 @@ drift-anchor/
 |   +-- modules/{ingestion,scoring,serving,monitoring}
 +-- scripts/                         # build_layer, release_model, e2e_check, export_feedback,
 |                                    # site_baseline, zeek_lab, drift_dilution, cic_ids2018,
-|                                    # cic_site_adaptation, sensor_thresholds
+|                                    # cic_site_adaptation, cic_false_alarms,
+|                                    # sensor_thresholds
 +-- tests/                           # unit, handler, contract, drift, parity tests
 ```
 
@@ -994,6 +1059,7 @@ python scripts/cic_ids2018.py fetch      # ~1.3 GB of ranged S3 reads, Zeek in d
 python scripts/cic_ids2018.py evaluate   # results/cic_ids2018.json
 python scripts/cic_ids2018.py fetch --all-hosts  # + ordinary hosts on the test days (~0.8 GB)
 python scripts/cic_site_adaptation.py    # results/cic_site_adaptation.json
+python scripts/cic_false_alarms.py       # ~15 min: results/cic_false_alarms.json
 python scripts/drift_dilution.py         # needs lab captures in data/lab (zeek_lab.py --keep)
 python -m pytest -q                      # parity tests run when artifacts exist
 ```
