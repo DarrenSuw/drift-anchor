@@ -938,7 +938,7 @@ python scripts/sensor_thresholds.py --end YYYY-MM-DD --days 7 --sensors <ids> --
 # your own network as a sensor (captures you are allowed to make; see below)
 python scripts/ingest_capture.py --sensor home-01 day1.pcapng          # dry run: Zeek + summary
 python scripts/ingest_capture.py --sensor home-01 --send day1.pcapng   # publish to the pipeline
-python scripts/ingest_capture.py --smoke --send day1.pcapng            # end-to-end test, never alerts
+python scripts/ingest_capture.py --smoke --send day1.pcapng            # e2e- sensor: alerts stored, never notify
 ```
 
 **Monitoring your own network.** There is no always-on sensor host; a
