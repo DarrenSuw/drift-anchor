@@ -109,7 +109,8 @@ probability.
 | Real Zeek, another network? | **0 alerts on 4,617 attack flows** (nmap, nikto, HTTP flood, SSH brute force) | `results/zeek_lab.json` |
 | An independent labelled dataset? | CSE-CIC-IDS2018 through real Zeek: **1 alert on 2,234,214 attack flows**; **7.1%** false alarms on ordinary hosts (CI 7.0-7.3) | `results/cic_ids2018.json` |
 | Does a little site data fix it? | On the server it came from, yes: two labelled days detect a never-seen DoS a day later (AUROC 1.00, 3.6% server false alarms), UNSW-NB15 unchanged (78.2%). On a server never labelled, no (AUROC 0.61-0.76) | `results/cic_site_adaptation.json` |
-| Does masking rare categories fix that? | Partly. Ordinary-host false alarms fall to 6.0%, UNSW test unchanged; not shipped | `results/support_floor.json` |
+| Does masking rare categories fix that? | No. Retraining without the mask lowers false alarms as far (5.7% either way); not shipped | `results/support_floor.json`, `results/cic_false_alarms.json` |
+| Why the false alarms? | A data gap: 99.2% of UNSW-NB15's training flows shaped like an ordinary HTTPS exchange are attacks. No UNSW-only retraining fixes it; dropping `ct_*` makes it 27% | `results/cic_false_alarms.json` |
 
 ## Limitations
 
@@ -119,9 +120,11 @@ probability.
   with, labelled traffic from the network it watches. That labelling has
   to be per sensor: labels from one server carried over to later days on
   it, but not to another server.
-- **It treats TLS as hostile.** All 63 TLS (`ssl`) flows in UNSW-NB15's
-  training split are attacks. On CSE-CIC-IDS2018's ordinary hosts, 64% of
-  its false alerts are TLS flows, and modern traffic is mostly TLS.
+- **It treats ordinary HTTPS exchanges as hostile.** 99% of UNSW-NB15's
+  training flows of that shape (about 1 KB up, 4 KB down) are attacks. On
+  CSE-CIC-IDS2018's ordinary hosts, 64% of its false alerts are TLS
+  flows. Retraining on UNSW-NB15 alone does not fix this, whether rare
+  labels are masked or the `ct_*` counts dropped. Per-sensor thresholds do.
 - **Half-open scans are invisible to it.** UNSW-NB15's few `RST` flows are
   mostly labelled Normal. The sensor's scan test exists for this.
 - **Weak families:** Fuzzers and Analysis are mostly missed even on the
