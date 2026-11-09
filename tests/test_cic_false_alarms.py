@@ -82,3 +82,23 @@ def test_cic_report_splits_development_and_confirmation_hosts():
     assert r["fpr_ordinary_hosts_non_tls_confirmation"]["rate"] == 0.0
     assert r["fpr_victims_other_traffic"]["rate"] == 0.0
     assert r["attacks"] == {"Hulk": {"flows": 1, "hits": 1, "rate": 1.0, "rate_95ci": r["attacks"]["Hulk"]["rate_95ci"]}}
+
+
+def test_unscale_inverts_the_release_scaling():
+    from types import SimpleNamespace
+    bundle = SimpleNamespace(scaled_columns=["dur", "sbytes"], scaler_center=np.array([1.0, 100.0]),
+                             scaler_scale=np.array([2.0, 50.0]))
+    X = np.array([[0.0, 0, 0, 0, 1.0, 0, 0], [0.0, 0, 0, 0, -2.0, 0, 0]], dtype=np.float32)
+    assert fa.unscale(bundle, X, COLS, features=("sbytes",))["sbytes"].tolist() == [150.0, 0.0]
+
+
+def test_host_threshold_is_set_on_development_hosts_only():
+    n = 200
+    data = {"label": np.array([""] * (2 * n) + ["Hulk"] * 10),
+            "group": np.array(["host a"] * (2 * n) + ["victim"] * 10),
+            "day": np.array([fa.DEVELOPMENT_DAY] * n + ["other"] * n + ["other"] * 10)}
+    score = np.concatenate([np.linspace(0, 0.5, n), np.linspace(0, 1.0, n), np.full(10, 0.6)])
+    r = fa.at_host_threshold(score, data, fpr=0.01)
+    assert 0.49 < r["threshold"] <= 0.5 + 1e-9      # from the development hosts' 0..0.5
+    assert r["attack_detection"]["rate"] == 1.0
+    assert r["fpr_ordinary_hosts_confirmation"]["rate"] > 0.4  # the noisier later day pays for it
