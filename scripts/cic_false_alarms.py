@@ -44,7 +44,7 @@ import json
 import sys
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -165,8 +165,8 @@ def cic_report(score: np.ndarray, t: float, data: dict) -> dict:
 
 def diagnose(bundle, data: dict, Xtr: np.ndarray, ytr: np.ndarray, columns: list[str]) -> dict:
     """Development day only: what drives the release's false alerts."""
-    from src.train_select import NORMAL
     from src.config import ATTACK_CATEGORIES
+    from src.train_select import NORMAL
     m = (data["day"] == DEVELOPMENT_DAY) & np.char.startswith(data["group"], "host")
     X, svc = data["X"][m], data["service"][m]
     s = bundle.attack_score(bundle.predict_proba(X))
@@ -254,7 +254,7 @@ def main() -> int:
     decision = ship_decision(results[chosen], results["deployed_config"],
                              rel["fpr_ordinary_hosts_confirmation"]["rate"])
     report = {
-        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "release": VERSION,
         "development_day": DEVELOPMENT_DAY,
         "confirmation_days": [d for d in DAYS if d != DEVELOPMENT_DAY],
