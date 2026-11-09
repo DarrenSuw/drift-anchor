@@ -1,0 +1,862 @@
+{
+  "created_at": "2026-11-09T05:04:09+00:00",
+  "release": "xgb-live-v2.1",
+  "development_day": "Thursday-15-02-2018",
+  "confirmation_days": [
+    "Wednesday-14-02-2018",
+    "Friday-16-02-2018",
+    "Thursday-22-02-2018",
+    "Friday-23-02-2018"
+  ],
+  "refused_connection_attacks_left_out": [
+    "DoS attacks-SlowHTTPTest",
+    "FTP-BruteForce"
+  ],
+  "diagnosis_development_day": {
+    "flows": 70209,
+    "alerts": 5275,
+    "by_service": {
+      "ssl": {
+        "flows": 13945,
+        "hits": 3370,
+        "rate": 0.2416636787378989,
+        "rate_95ci": [
+          0.23463013188726875,
+          0.24883952053175365
+        ],
+        "share_of_alerts": 0.6388625592417062,
+        "mean_shap_toward_attack_top5": {
+          "ct_dst_src_ltm": 0.644,
+          "sbytes": 0.413,
+          "smean": 0.41,
+          "dbytes": 0.399,
+          "sinpkt": 0.224
+        },
+        "mean_shap_of_service_itself": 0.172
+      },
+      "dns": {
+        "flows": 28963,
+        "hits": 1229,
+        "rate": 0.04243344957359389,
+        "rate_95ci": [
+          0.040171970461759965,
+          0.04481629418908825
+        ],
+        "share_of_alerts": 0.23298578199052133,
+        "mean_shap_toward_attack_top5": {
+          "sbytes": 1.526,
+          "smean": 0.508,
+          "service": 0.433,
+          "proto": 0.338,
+          "dur": 0.331
+        },
+        "mean_shap_of_service_itself": 0.433
+      },
+      "-": {
+        "flows": 19482,
+        "hits": 562,
+        "rate": 0.028847140950621086,
+        "rate_95ci": [
+          0.02658806415611437,
+          0.03129199168915124
+        ],
+        "share_of_alerts": 0.10654028436018957,
+        "mean_shap_toward_attack_top5": {
+          "ct_dst_src_ltm": 1.439,
+          "sbytes": 0.698,
+          "smean": 0.646,
+          "dload": 0.468,
+          "dmean": 0.258
+        },
+        "mean_shap_of_service_itself": -0.146
+      },
+      "http": {
+        "flows": 5052,
+        "hits": 107,
+        "rate": 0.021179730799683293,
+        "rate_95ci": [
+          0.017558005932046643,
+          0.025529103442582496
+        ],
+        "share_of_alerts": 0.02028436018957346,
+        "mean_shap_toward_attack_top5": {
+          "dbytes": 0.785,
+          "ct_srv_dst": 0.697,
+          "ct_dst_src_ltm": 0.642,
+          "service": 0.54,
+          "sbytes": 0.298
+        },
+        "mean_shap_of_service_itself": 0.54
+      }
+    },
+    "unsw_train_flows_shaped_like_tls_alerts": {
+      "box": "10th-90th percentile of the TLS false alerts' sbytes, dbytes, spkts, dpkts (release scaling)",
+      "flows": 1571,
+      "attack_share": 0.991725015913431,
+      "classes": {
+        "Exploits": 0.852959898154042,
+        "DoS": 0.08911521323997454,
+        "Generic": 0.0483768300445576,
+        "Normal": 0.008274984086569064,
+        "Fuzzers": 0.001273074474856779
+      },
+      "unsw_train_attack_share_overall": 0.43593376595161853
+    }
+  },
+  "selection_rule": "lowest development-day host FPR among variants within 5% UNSW validation detection of deployed_config",
+  "ship_rule": "confirmation host FPR <= 0.5 x the release's and UNSW test detection within 5% of deployed_config",
+  "release_cic": {
+    "fpr_ordinary_hosts_development": {
+      "flows": 70209,
+      "hits": 5275,
+      "rate": 0.07513281772992067,
+      "rate_95ci": [
+        0.0732060701820507,
+        0.0771060573362294
+      ]
+    },
+    "fpr_ordinary_hosts_confirmation": {
+      "flows": 326071,
+      "hits": 22283,
+      "rate": 0.06833787733346418,
+      "rate_95ci": [
+        0.06747686920361128,
+        0.06920905658355621
+      ]
+    },
+    "fpr_ordinary_hosts_tls_confirmation": {
+      "flows": 76738,
+      "hits": 14253,
+      "rate": 0.1857358805285517,
+      "rate_95ci": [
+        0.18300006089143456,
+        0.18850316349821838
+      ]
+    },
+    "fpr_ordinary_hosts_non_tls_confirmation": {
+      "flows": 249333,
+      "hits": 8030,
+      "rate": 0.03220592540899119,
+      "rate_95ci": [
+        0.03152011294216494,
+        0.03290615273489254
+      ]
+    },
+    "fpr_victims_other_traffic": {
+      "flows": 9509,
+      "hits": 678,
+      "rate": 0.07130087285729308,
+      "rate_95ci": [
+        0.06629996353024933,
+        0.07664802795107628
+      ]
+    },
+    "attack_detection": {
+      "flows": 1935304,
+      "hits": 1,
+      "rate": 5.167146866848825e-07,
+      "rate_95ci": [
+        9.121048969745382e-08,
+        2.9272240324148035e-06
+      ]
+    },
+    "attacks": {
+      "Brute Force -Web": {
+        "flows": 268,
+        "hits": 0,
+        "rate": 0.0,
+        "rate_95ci": [
+          0.0,
+          0.014131759083230822
+        ]
+      },
+      "Brute Force -XSS": {
+        "flows": 117,
+        "hits": 0,
+        "rate": 0.0,
+        "rate_95ci": [
+          0.0,
+          0.03179037682387522
+        ]
+      },
+      "DoS attacks-GoldenEye": {
+        "flows": 29696,
+        "hits": 0,
+        "rate": 0.0,
+        "rate_95ci": [
+          0.0,
+          0.00012934749120008772
+        ]
+      },
+      "DoS attacks-Hulk": {
+        "flows": 1803685,
+        "hits": 0,
+        "rate": 0.0,
+        "rate_95ci": [
+          0.0,
+          2.129857385263984e-06
+        ]
+      },
+      "DoS attacks-Slowloris": {
+        "flows": 7248,
+        "hits": 0,
+        "rate": 0.0,
+        "rate_95ci": [
+          0.0,
+          0.000529741300471869
+        ]
+      },
+      "SQL Injection": {
+        "flows": 53,
+        "hits": 1,
+        "rate": 0.018867924528301886,
+        "rate_95ci": [
+          0.003338367386749398,
+          0.09943143501149412
+        ]
+      },
+      "SSH-Bruteforce": {
+        "flows": 94237,
+        "hits": 0,
+        "rate": 0.0,
+        "rate_95ci": [
+          0.0,
+          4.076364275592377e-05
+        ]
+      }
+    },
+    "auroc_attacks_vs_ordinary_hosts": 0.34477303918935653
+  },
+  "variants": {
+    "deployed_config": {
+      "features": 21,
+      "dropped": [],
+      "support_floor": false,
+      "best_iteration": 2164,
+      "unsw": {
+        "threshold": 0.9563865065574646,
+        "val": {
+          "threshold": 0.9563865065574646,
+          "detection_rate": 0.7716885743174924,
+          "fpr": 0.009924976555173493,
+          "alerts_per_1m_benign": 9924.976555173493,
+          "precision": 0.9836319113287795
+        },
+        "test": {
+          "threshold": 0.9563865065574646,
+          "detection_rate": 0.7754297269969667,
+          "fpr": 0.011097217880587684,
+          "alerts_per_1m_benign": 11097.217880587685,
+          "precision": 0.9818205095378313,
+          "detection_rate_95ci": [
+            0.7673287038987602,
+            0.7833088912047276
+          ],
+          "auroc": 0.9817893949733406,
+          "average_precision": 0.9776667160176973
+        }
+      },
+      "cic": {
+        "fpr_ordinary_hosts_development": {
+          "flows": 70209,
+          "hits": 4459,
+          "rate": 0.06351037616260023,
+          "rate_95ci": [
+            0.06173016195131171,
+            0.06533835424444927
+          ]
+        },
+        "fpr_ordinary_hosts_confirmation": {
+          "flows": 326071,
+          "hits": 18460,
+          "rate": 0.056613436950848126,
+          "rate_95ci": [
+            0.05582540814749445,
+            0.05741191313378038
+          ]
+        },
+        "fpr_ordinary_hosts_tls_confirmation": {
+          "flows": 76738,
+          "hits": 14101,
+          "rate": 0.18375511480622378,
+          "rate_95ci": [
+            0.1810307777833677,
+            0.1865111134709074
+          ]
+        },
+        "fpr_ordinary_hosts_non_tls_confirmation": {
+          "flows": 249333,
+          "hits": 4359,
+          "rate": 0.017482643693373923,
+          "rate_95ci": [
+            0.01697558214166978,
+            0.018004573795301872
+          ]
+        },
+        "fpr_victims_other_traffic": {
+          "flows": 9509,
+          "hits": 593,
+          "rate": 0.062361972867809444,
+          "rate_95ci": [
+            0.05767613957499723,
+            0.06740127157415932
+          ]
+        },
+        "attack_detection": {
+          "flows": 1935304,
+          "hits": 2,
+          "rate": 1.033429373369765e-06,
+          "rate_95ci": [
+            2.833977226186607e-07,
+            3.7684641214986138e-06
+          ]
+        },
+        "attacks": {
+          "Brute Force -Web": {
+            "flows": 268,
+            "hits": 0,
+            "rate": 0.0,
+            "rate_95ci": [
+              0.0,
+              0.014131759083230822
+            ]
+          },
+          "Brute Force -XSS": {
+            "flows": 117,
+            "hits": 0,
+            "rate": 0.0,
+            "rate_95ci": [
+              0.0,
+              0.03179037682387522
+            ]
+          },
+          "DoS attacks-GoldenEye": {
+            "flows": 29696,
+            "hits": 0,
+            "rate": 0.0,
+            "rate_95ci": [
+              0.0,
+              0.00012934749120008772
+            ]
+          },
+          "DoS attacks-Hulk": {
+            "flows": 1803685,
+            "hits": 0,
+            "rate": 0.0,
+            "rate_95ci": [
+              0.0,
+              2.129857385263984e-06
+            ]
+          },
+          "DoS attacks-Slowloris": {
+            "flows": 7248,
+            "hits": 0,
+            "rate": 0.0,
+            "rate_95ci": [
+              0.0,
+              0.000529741300471869
+            ]
+          },
+          "SQL Injection": {
+            "flows": 53,
+            "hits": 2,
+            "rate": 0.03773584905660377,
+            "rate_95ci": [
+              0.010410068833819265,
+              0.12754523150959116
+            ]
+          },
+          "SSH-Bruteforce": {
+            "flows": 94237,
+            "hits": 0,
+            "rate": 0.0,
+            "rate_95ci": [
+              0.0,
+              4.076364275592377e-05
+            ]
+          }
+        },
+        "auroc_attacks_vs_ordinary_hosts": 0.2917843968219495
+      }
+    },
+    "support_floor": {
+      "features": 21,
+      "dropped": [],
+      "support_floor": true,
+      "best_iteration": 2163,
+      "unsw": {
+        "threshold": 0.9553950428962708,
+        "val": {
+          "threshold": 0.9553950428962708,
+          "detection_rate": 0.7712841253791709,
+          "fpr": 0.009924976555173493,
+          "alerts_per_1m_benign": 9924.976555173493,
+          "precision": 0.9836234687298517
+        },
+        "test": {
+          "threshold": 0.9553950428962708,
+          "detection_rate": 0.7767441860465116,
+          "fpr": 0.011409815567364801,
+          "alerts_per_1m_benign": 11409.815567364802,
+          "precision": 0.9813490035769035,
+          "detection_rate_95ci": [
+            0.768457972940779,
+            0.7847929458056299
+          ],
+          "auroc": 0.9816789032277843,
+          "average_precision": 0.9775286570119122
+        }
+      },
+      "cic": {
+        "fpr_ordinary_hosts_development": {
+          "flows": 70209,
+          "hits": 4543,
+          "rate": 0.06470680397100087,
+          "rate_95ci": [
+            0.06291077773584247,
+            0.06655046315488372
+          ]
+        },
+        "fpr_ordinary_hosts_confirmation": {
+          "flows": 326071,
+          "hits": 18604,
+          "rate": 0.057055058560865575,
+          "rate_95ci": [
+            0.056264123196780966,
+            0.05785643089873621
+          ]
+        },
+        "fpr_ordinary_hosts_tls_confirmation": {
+          "flows": 76738,
+          "hits": 10663,
+          "rate": 0.13895332169199093,
+          "rate_95ci": [
+            0.13652402530223876,
+            0.14141876516631843
+          ]
+        },
+        "fpr_ordinary_hosts_non_tls_confirmation": {
+          "flows": 249333,
+          "hits": 7941,
+          "rate": 0.031848973060124415,
+          "rate_95ci": [
+            0.031166889772054555,
+            0.032545482206591696
+          ]
+        },
+        "fpr_victims_other_traffic": {
+          "flows": 9509,
+          "hits": 406,
+          "rate": 0.04269639289094542,
+          "rate_95ci": [
+            0.03881411017723165,
+            0.04694802424115286
+          ]
+        },
+        "attack_detection": {
+          "flows": 1935304,
+          "hits": 2,
+          "rate": 1.033429373369765e-06,
+          "rate_95ci": [
+            2.833977226186607e-07,
+            3.7684641214986138e-06
+          ]
+        },
+        "attacks": {
+          "Brute Force -Web": {
+            "flows": 268,
+            "hits": 0,
+            "rate": 0.0,
+            "rate_95ci": [
+              0.0,
+              0.014131759083230822
+            ]
+          },
+          "Brute Force -XSS": {
+            "flows": 117,
+            "hits": 0,
+            "rate": 0.0,
+            "rate_95ci": [
+              0.0,
+              0.03179037682387522
+            ]
+          },
+          "DoS attacks-GoldenEye": {
+            "flows": 29696,
+            "hits": 0,
+            "rate": 0.0,
+            "rate_95ci": [
+              0.0,
+              0.00012934749120008772
+            ]
+          },
+          "DoS attacks-Hulk": {
+            "flows": 1803685,
+            "hits": 0,
+            "rate": 0.0,
+            "rate_95ci": [
+              0.0,
+              2.129857385263984e-06
+            ]
+          },
+          "DoS attacks-Slowloris": {
+            "flows": 7248,
+            "hits": 0,
+            "rate": 0.0,
+            "rate_95ci": [
+              0.0,
+              0.000529741300471869
+            ]
+          },
+          "SQL Injection": {
+            "flows": 53,
+            "hits": 1,
+            "rate": 0.018867924528301886,
+            "rate_95ci": [
+              0.003338367386749398,
+              0.09943143501149412
+            ]
+          },
+          "SSH-Bruteforce": {
+            "flows": 94237,
+            "hits": 1,
+            "rate": 1.0611543236732918e-05,
+            "rate_95ci": [
+              1.8731522195650952e-06,
+              6.0112711879509344e-05
+            ]
+          }
+        },
+        "auroc_attacks_vs_ordinary_hosts": 0.2737375766234941
+      }
+    },
+    "no_ct": {
+      "features": 14,
+      "dropped": [
+        "ct_srv_src",
+        "ct_dst_ltm",
+        "ct_src_dport_ltm",
+        "ct_dst_sport_ltm",
+        "ct_dst_src_ltm",
+        "ct_src_ltm",
+        "ct_srv_dst"
+      ],
+      "support_floor": false,
+      "best_iteration": 1888,
+      "unsw": {
+        "threshold": 0.9753049612045288,
+        "val": {
+          "threshold": 0.9753049612045288,
+          "detection_rate": 0.6819009100101112,
+          "fpr": 0.009924976555173493,
+          "alerts_per_1m_benign": 9924.976555173493,
+          "precision": 0.9815165187017901
+        },
+        "test": {
+          "threshold": 0.9753049612045288,
+          "detection_rate": 0.6874620829120324,
+          "fpr": 0.01008127539856205,
+          "alerts_per_1m_benign": 10081.275398562051,
+          "precision": 0.9813799076212472,
+          "detection_rate_95ci": [
+            0.678687182027843,
+            0.6959986354022133
+          ],
+          "auroc": 0.9731244731433073,
+          "average_precision": 0.9661936821200865
+        }
+      },
+      "cic": {
+        "fpr_ordinary_hosts_development": {
+          "flows": 70209,
+          "hits": 18521,
+          "rate": 0.2637980885641442,
+          "rate_95ci": [
+            0.26055125296251513,
+            0.2670707710975394
+          ]
+        },
+        "fpr_ordinary_hosts_confirmation": {
+          "flows": 326071,
+          "hits": 88690,
+          "rate": 0.27199597633644207,
+          "rate_95ci": [
+            0.27047128560034456,
+            0.2735260394603816
+          ]
+        },
+        "fpr_ordinary_hosts_tls_confirmation": {
+          "flows": 76738,
+          "hits": 40155,
+          "rate": 0.523273997237353,
+          "rate_95ci": [
+            0.5197390564374237,
+            0.5268066079032662
+          ]
+        },
+        "fpr_ordinary_hosts_non_tls_confirmation": {
+          "flows": 249333,
+          "hits": 48535,
+          "rate": 0.19465935114886518,
+          "rate_95ci": [
+            0.19310990795062208,
+            0.19621820327864917
+          ]
+        },
+        "fpr_victims_other_traffic": {
+          "flows": 9509,
+          "hits": 1154,
+          "rate": 0.12135871279840152,
+          "rate_95ci": [
+            0.11494774879630076,
+            0.1280754925451718
+          ]
+        },
+        "attack_detection": {
+          "flows": 1935304,
+          "hits": 262247,
+          "rate": 0.1355068764390504,
+          "rate_95ci": [
+            0.13502538245643733,
+            0.13598981746461278
+          ]
+        },
+        "attacks": {
+          "Brute Force -Web": {
+            "flows": 268,
+            "hits": 7,
+            "rate": 0.026119402985074626,
+            "rate_95ci": [
+              0.012708489864946375,
+              0.05292384896766792
+            ]
+          },
+          "Brute Force -XSS": {
+            "flows": 117,
+            "hits": 2,
+            "rate": 0.017094017094017096,
+            "rate_95ci": [
+              0.004700284108284717,
+              0.06019127641391957
+            ]
+          },
+          "DoS attacks-GoldenEye": {
+            "flows": 29696,
+            "hits": 181,
+            "rate": 0.0060950969827586205,
+            "rate_95ci": [
+              0.0052714793532980635,
+              0.007046485332412582
+            ]
+          },
+          "DoS attacks-Hulk": {
+            "flows": 1803685,
+            "hits": 262031,
+            "rate": 0.1452753668184855,
+            "rate_95ci": [
+              0.14476185986141987,
+              0.14579038480131057
+            ]
+          },
+          "DoS attacks-Slowloris": {
+            "flows": 7248,
+            "hits": 7,
+            "rate": 0.0009657836644591612,
+            "rate_95ci": [
+              0.0004679044925044013,
+              0.00199238090589702
+            ]
+          },
+          "SQL Injection": {
+            "flows": 53,
+            "hits": 9,
+            "rate": 0.16981132075471697,
+            "rate_95ci": [
+              0.09199841772223752,
+              0.29225536823734133
+            ]
+          },
+          "SSH-Bruteforce": {
+            "flows": 94237,
+            "hits": 10,
+            "rate": 0.00010611543236732918,
+            "rate_95ci": [
+              5.7642111906804e-05,
+              0.0001953437442806263
+            ]
+          }
+        },
+        "auroc_attacks_vs_ordinary_hosts": 0.5769883664126089
+      }
+    },
+    "no_ct_support_floor": {
+      "features": 14,
+      "dropped": [
+        "ct_srv_src",
+        "ct_dst_ltm",
+        "ct_src_dport_ltm",
+        "ct_dst_sport_ltm",
+        "ct_dst_src_ltm",
+        "ct_src_ltm",
+        "ct_srv_dst"
+      ],
+      "support_floor": true,
+      "best_iteration": 2398,
+      "unsw": {
+        "threshold": 0.9751201868057251,
+        "val": {
+          "threshold": 0.9751201868057251,
+          "detection_rate": 0.68685540950455,
+          "fpr": 0.009924976555173493,
+          "alerts_per_1m_benign": 9924.976555173493,
+          "precision": 0.9816473988439306
+        },
+        "test": {
+          "threshold": 0.9751201868057251,
+          "detection_rate": 0.6903943377148635,
+          "fpr": 0.010862769615504845,
+          "alerts_per_1m_benign": 10862.769615504845,
+          "precision": 0.9800488014927515,
+          "detection_rate_95ci": [
+            0.68129412054517,
+            0.6988352394974524
+          ],
+          "auroc": 0.9728886301994651,
+          "average_precision": 0.9659162301773512
+        }
+      },
+      "cic": {
+        "fpr_ordinary_hosts_development": {
+          "flows": 70209,
+          "hits": 20199,
+          "rate": 0.28769815835576634,
+          "rate_95ci": [
+            0.2843612689128768,
+            0.2910582794108874
+          ]
+        },
+        "fpr_ordinary_hosts_confirmation": {
+          "flows": 326071,
+          "hits": 94858,
+          "rate": 0.29091210196552286,
+          "rate_95ci": [
+            0.2893556271045296,
+            0.29247350349957774
+          ]
+        },
+        "fpr_ordinary_hosts_tls_confirmation": {
+          "flows": 76738,
+          "hits": 38361,
+          "rate": 0.49989574917250906,
+          "rate_95ci": [
+            0.49635814435111814,
+            0.5034333644312305
+          ]
+        },
+        "fpr_ordinary_hosts_non_tls_confirmation": {
+          "flows": 249333,
+          "hits": 56497,
+          "rate": 0.22659254892051994,
+          "rate_95ci": [
+            0.22495355822917365,
+            0.22823996453661718
+          ]
+        },
+        "fpr_victims_other_traffic": {
+          "flows": 9509,
+          "hits": 1143,
+          "rate": 0.12020191397623305,
+          "rate_95ci": [
+            0.11381845112985003,
+            0.1268921268745183
+          ]
+        },
+        "attack_detection": {
+          "flows": 1935304,
+          "hits": 123202,
+          "rate": 0.0636602828289509,
+          "rate_95ci": [
+            0.06331716878234275,
+            0.06400512915051962
+          ]
+        },
+        "attacks": {
+          "Brute Force -Web": {
+            "flows": 268,
+            "hits": 134,
+            "rate": 0.5,
+            "rate_95ci": [
+              0.4405614622420125,
+              0.5594385377579875
+            ]
+          },
+          "Brute Force -XSS": {
+            "flows": 117,
+            "hits": 2,
+            "rate": 0.017094017094017096,
+            "rate_95ci": [
+              0.004700284108284717,
+              0.06019127641391957
+            ]
+          },
+          "DoS attacks-GoldenEye": {
+            "flows": 29696,
+            "hits": 158,
+            "rate": 0.005320581896551724,
+            "rate_95ci": [
+              0.004554726233982662,
+              0.006214408642480785
+            ]
+          },
+          "DoS attacks-Hulk": {
+            "flows": 1803685,
+            "hits": 122891,
+            "rate": 0.0681332937846686,
+            "rate_95ci": [
+              0.06776648008605943,
+              0.06850194711226518
+            ]
+          },
+          "DoS attacks-Slowloris": {
+            "flows": 7248,
+            "hits": 3,
+            "rate": 0.0004139072847682119,
+            "rate_95ci": [
+              0.00014077304033991453,
+              0.0012163443021017623
+            ]
+          },
+          "SQL Injection": {
+            "flows": 53,
+            "hits": 13,
+            "rate": 0.24528301886792453,
+            "rate_95ci": [
+              0.14932762711854577,
+              0.3756681506217008
+            ]
+          },
+          "SSH-Bruteforce": {
+            "flows": 94237,
+            "hits": 1,
+            "rate": 1.0611543236732918e-05,
+            "rate_95ci": [
+              1.8731522195650952e-06,
+              6.0112711879509344e-05
+            ]
+          }
+        },
+        "auroc_attacks_vs_ordinary_hosts": 0.5323131280037489
+      }
+    }
+  },
+  "selected": "deployed_config",
+  "decision": {
+    "ship": false,
+    "confirmation_fpr_vs_release": 0.8284342323744559,
+    "needed_fpr_ratio": 0.5,
+    "fpr_criterion_met": false,
+    "unsw_test_detection_drop": 0.0,
+    "max_detection_drop": 0.05,
+    "detection_criterion_met": true
+  }
+}

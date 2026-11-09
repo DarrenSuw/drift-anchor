@@ -23,6 +23,10 @@ hyperparameters, capped class weights and seed, threshold at 1%
 validation-benign FPR, test scored once. Compared with the deployed
 configuration retrained the same way (src.baselines, seed 42).
 
+Outcome (scripts/cic_false_alarms.py): retraining the deployed recipe with
+no mask lowers the false alarms just as far, so the gain over the release
+is retraining variation; the false alarms come from the flows' shape.
+
 Writes results/support_floor.json and models/candidates/support_floor/
 (model.ubj, candidate.json) for scripts/cic_ids2018.py to score.
 """
