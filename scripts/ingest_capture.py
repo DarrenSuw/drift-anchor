@@ -18,19 +18,24 @@ terminal:
     pktmon etl2pcap PktMon.etl --out day1.pcapng
 
 What it does, per capture:
-  1. trims a truncated final packet (an interrupted capture ends mid-record,
-     and Zeek then drops the flows still open);
-  2. removes repeated copies of packets when the capture is full of them.
+  1. stops at a truncated final packet (an interrupted capture ends
+     mid-record, and Zeek then drops the flows still open);
+  2. converts the framing to Ethernet when needed. On Wi-Fi, Windows
+     pktmon writes native 802.11 frames but labels the file as Ethernet,
+     so Zeek finds no IP and builds no flows; this unwraps each data
+     frame's IP payload into an Ethernet frame (encrypted and non-data
+     frames, which carry no readable IP, are dropped);
+  3. removes repeated copies of packets when the capture is full of them.
      pktmon without `--comp nics` logs a packet once per driver it passes,
      which would double every byte and packet count the model reads.
      Exact copies within DUP_WINDOW packets of each other are dropped, but
      only when they are over DUP_SHARE_TO_DEDUPE of the capture, so a
      normal capture's few genuine retransmissions are kept;
-  3. runs the same Zeek the study used (zeek/zeek:9.0.1, in docker) and
+  4. runs the same Zeek the study used (zeek/zeek:9.0.1, in docker) and
      caches its conn.log by the capture's SHA-256. Zeek's connection ids
      become the flow ids, so re-sending a capture repeats the same flow
      ids instead of inventing new flows;
-  4. builds the sensor's messages with one feature extractor and scan test
+  5. builds the sensor's messages with one feature extractor and scan test
      across all the captures given, oldest first, as a running sensor
      would see them.
 
@@ -79,7 +84,8 @@ DUP_WINDOW = 8
 DUP_SHARE_TO_DEDUPE = 0.2
 MAX_FLOWS = 200_000
 PCAPNG_MAGIC = b"\x0a\x0d\x0d\x0a"
-PCAPNG_EPB, PCAPNG_SPB = 6, 3
+PCAPNG_IDB, PCAPNG_EPB, PCAPNG_SPB = 1, 6, 3
+DOT11_SNAP = b"\xaa\xaa\x03\x00\x00\x00"
 
 
 def _cic():
@@ -106,40 +112,55 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-# ─── packet records (classic pcap and pcapng) ────────────────────────────────
+# ─── reading packets (classic pcap and pcapng) ───────────────────────────────
 
-def records(path: Path):
-    """(raw record bytes, packet bytes or None) for every record in the file,
-    in order, stopping at a truncated one. pcapng blocks that carry no
-    packet (section and interface headers, statistics) give None."""
+def read_packets(path: Path):
+    """(timestamp seconds, packet bytes) for every packet, in order, stopping
+    at a truncated final record. Classic pcap and pcapng, either byte order;
+    the pcapng timestamp resolution comes from the interface header."""
     with open(path, "rb") as f:
         magic = f.read(4)
         f.seek(0)
         if magic == PCAPNG_MAGIC:
-            yield from _pcapng_records(f)
+            yield from _pcapng_packets(f)
         else:
-            yield from _pcap_records(f)
+            yield from _pcap_packets(f)
 
 
-def _pcap_records(f):
+def _pcap_packets(f):
     header = f.read(24)
     if len(header) < 24:
         return
-    endian = "<" if header[:4] in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
-    yield header, None
+    magic = header[:4]
+    endian = "<" if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
+    nano = magic in (b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d")
     while True:
         rec = f.read(16)
         if len(rec) < 16:
             return
-        incl = struct.unpack(endian + "IIII", rec)[2]
+        sec, frac, incl, _ = struct.unpack(endian + "IIII", rec)
         data = f.read(incl)
         if len(data) < incl:
             return
-        yield rec + data, data
+        yield sec + frac / (1e9 if nano else 1e6), data
 
 
-def _pcapng_records(f):
-    endian = "<"
+def _tsresol(idb_body: bytes, endian: str) -> float:
+    """The if_tsresol option of a pcapng interface block (default 1e-6)."""
+    options, i = idb_body[8:], 0  # skip linktype(2) reserved(2) snaplen(4)
+    while i + 4 <= len(options):
+        code, ln = struct.unpack(endian + "HH", options[i:i + 4])
+        if code == 0:  # opt_endofopt
+            break
+        if code == 9 and ln >= 1:  # if_tsresol
+            b = options[i + 4]
+            return 1.0 / (1 << (b & 0x7F)) if b & 0x80 else 10.0 ** (-b)
+        i += 4 + (ln + 3) // 4 * 4
+    return 1e-6
+
+
+def _pcapng_packets(f):
+    endian, tsresol = "<", 1e-6
     while True:
         pre = f.read(8)
         if len(pre) < 8:
@@ -154,52 +175,114 @@ def _pcapng_records(f):
         rest = f.read(length - 8)
         if len(rest) < length - 8:
             return
-        block = pre + rest
-        data = None
-        if btype == PCAPNG_EPB:
-            cap_len = struct.unpack(endian + "I", rest[12:16])[0]
-            data = rest[20:20 + cap_len]
+        if btype == PCAPNG_IDB:
+            tsresol = _tsresol(rest[:length - 12], endian)
+        elif btype == PCAPNG_EPB:
+            tsh, tsl, cap_len = struct.unpack(endian + "III", rest[4:16])
+            yield ((tsh << 32) | tsl) * tsresol, rest[20:20 + cap_len]
         elif btype == PCAPNG_SPB:
-            data = rest[4:length - 12]
-        yield block, data
+            yield 0.0, rest[4:length - 12]
 
 
-def with_duplicate_flags(recs, window: int = DUP_WINDOW):
-    """(raw, is_packet, is_duplicate) per record: a packet is a duplicate if
-    its exact bytes appeared among the previous `window` packets. Streams,
-    so a capture of several GB is never held in memory."""
-    recent: deque[bytes] = deque(maxlen=window)
-    for raw, data in recs:
-        if data is None:
-            yield raw, False, False
+# ─── framing: Ethernet, or Windows pktmon's native 802.11 ────────────────────
+
+def dot11_to_ethernet(frame: bytes) -> bytes | None:
+    """An 802.11 data frame carrying LLC/SNAP -> an Ethernet frame with the
+    same IP payload, or None for anything without a readable IP payload
+    (management and control frames, and encrypted — "protected" — frames).
+    The MAC addresses are cosmetic here; connections are keyed on the IP
+    addresses inside, which this leaves untouched."""
+    if len(frame) < 24:
+        return None
+    fc0, fc1 = frame[0], frame[1]
+    if (fc0 >> 2) & 3 != 2 or (fc1 >> 6) & 1:  # not a data frame, or protected
+        return None
+    tods, fromds = fc1 & 1, (fc1 >> 1) & 1
+    hdr = 24 + (6 if tods and fromds else 0) + (2 if (fc0 >> 4) & 0xF >= 8 else 0)
+    if frame[hdr:hdr + 6] != DOT11_SNAP:
+        return None
+    ethertype, payload = frame[hdr + 6:hdr + 8], frame[hdr + 8:]
+    a1, a2, a3 = frame[4:10], frame[10:16], frame[16:22]
+    dst_mac, src_mac = (a1, a3) if fromds else (a3, a2) if tods else (a1, a2)
+    return dst_mac + src_mac + ethertype + payload
+
+
+def _is_ethernet_ip(data: bytes) -> bool:
+    if len(data) < 14:
+        return False
+    etype = struct.unpack(">H", data[12:14])[0]
+    if etype == 0x8100 and len(data) >= 18:  # VLAN tag
+        etype = struct.unpack(">H", data[16:18])[0]
+    return etype in (0x0800, 0x86DD, 0x0806)
+
+
+def detect_framing(path: Path, sample: int = 4000) -> str:
+    """'ethernet' or '802.11', from the first `sample` packets. Windows
+    pktmon labels a Wi-Fi capture as Ethernet in the file header but writes
+    native 802.11 frames, so the header's link type cannot be trusted."""
+    eth = dot11 = 0
+    for _, data in read_packets(path):
+        if _is_ethernet_ip(data):
+            eth += 1
+        elif dot11_to_ethernet(data) is not None:
+            dot11 += 1
+        if eth + dot11 >= sample:
+            break
+    return "802.11" if dot11 > eth else "ethernet"
+
+
+PCAP_ETHERNET_HEADER = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 262144, 1)
+
+
+def normalize(src: Path, dst: Path) -> dict:
+    """Write dst as a classic Ethernet pcap Zeek can read: convert native
+    802.11 to Ethernet when that is the framing, carry real timestamps, and
+    drop repeated packet copies when they fill the capture (pktmon logs a
+    packet once per driver edge without --comp nics). Two passes: measure,
+    then write."""
+    framing = detect_framing(src)
+    convert = dot11_to_ethernet if framing == "802.11" else (lambda d: d if _is_ethernet_ip(d) else None)
+
+    def frames():
+        for ts, data in read_packets(src):
+            yield ts, convert(data)
+
+    packets = dups = dropped = 0
+    recent: deque[bytes] = deque(maxlen=DUP_WINDOW)
+    for _, eth in frames():
+        if eth is None:
+            dropped += 1
             continue
-        digest = hashlib.blake2b(data, digest_size=16).digest()
-        yield raw, True, digest in recent
+        packets += 1
+        digest = hashlib.blake2b(eth, digest_size=16).digest()
+        dups += digest in recent
         recent.append(digest)
-
-
-def prepare(src: Path, dst: Path) -> dict:
-    """Copy src to dst without a truncated tail, and without repeated packet
-    copies if they are over DUP_SHARE_TO_DEDUPE of the capture. Two passes:
-    count first, then copy."""
-    packets = dups = 0
-    for _, is_packet, is_dup in with_duplicate_flags(records(src)):
-        packets += is_packet
-        dups += is_dup
     share = dups / max(packets, 1)
     dedupe = share > DUP_SHARE_TO_DEDUPE
+
+    recent.clear()
     with open(dst, "wb") as g:
-        for raw, _, is_dup in with_duplicate_flags(records(src)):
-            if not (dedupe and is_dup):
-                g.write(raw)
-    return {"packets": packets, "duplicate_share": round(share, 4), "deduplicated": dedupe,
+        g.write(PCAP_ETHERNET_HEADER)
+        for ts, eth in frames():
+            if eth is None:
+                continue
+            digest = hashlib.blake2b(eth, digest_size=16).digest()
+            is_dup = digest in recent
+            recent.append(digest)
+            if dedupe and is_dup:
+                continue
+            sec = int(ts)
+            usec = min(int((ts - sec) * 1e6), 999_999)
+            g.write(struct.pack("<IIII", sec, usec, len(eth), len(eth)) + eth)
+    return {"framing": framing, "packets": packets, "frames_dropped_no_ip": dropped,
+            "duplicate_share": round(share, 4), "deduplicated": dedupe,
             "packets_kept": packets - (dups if dedupe else 0)}
 
 
 # ─── per capture ─────────────────────────────────────────────────────────────
 
 def zeek_capture(path: Path) -> dict:
-    """Prepared copy + Zeek conn.log, cached by the capture's hash."""
+    """Normalised Ethernet pcap + Zeek conn.log, cached by the capture's hash."""
     digest = sha256(path)
     out = WORK / digest[:16]
     info_path = out / "prepare.json"
@@ -207,10 +290,8 @@ def zeek_capture(path: Path) -> dict:
         info = json.loads(info_path.read_text(encoding="utf-8"))
     else:
         out.mkdir(parents=True, exist_ok=True)
-        with open(path, "rb") as f:
-            ext = ".pcapng" if f.read(4) == PCAPNG_MAGIC else ".pcap"
-        prepared = out / f"capture{ext}"
-        info = {"source": str(path), "sha256": digest, **prepare(path, prepared)}
+        prepared = out / "capture.pcap"
+        info = {"source": str(path), "sha256": digest, **normalize(path, prepared)}
         _cic().zeek(prepared, out / "zeek")
         prepared.unlink()  # the conn.log is all that is needed from here
         info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
@@ -328,7 +409,9 @@ def main() -> int:
             continue
         flag = (f", {c['duplicate_share']:.0%} repeated packets removed" if c["deduplicated"]
                 else f", {c['duplicate_share']:.1%} repeated packets kept")
-        print(f"  {p.name}: {c['packets']:,} packets{flag}")
+        wifi = " (Wi-Fi 802.11 -> Ethernet)" if c.get("framing") == "802.11" else ""
+        noip = f", {c['frames_dropped_no_ip']:,} non-IP frames dropped" if c.get("frames_dropped_no_ip") else ""
+        print(f"  {p.name}: {c['packets']:,} packets{wifi}{flag}{noip}")
         captures.append(c)
     if not captures:
         print("nothing to send")
