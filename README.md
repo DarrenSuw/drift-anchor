@@ -463,7 +463,7 @@ Two Terraform stacks use S3 native locking (`use_lockfile`):
 | `infra/bootstrap` | Admin (once) | S3 state bucket, AWS Budget, ops SNS topic, GitHub OIDC provider, least-privilege plan/deploy roles, workload permissions boundary |
 | `infra` | GitHub Actions | SQS + DLQ, Scorer/API/Drift Lambdas, DynamoDB, S3 data lake, API Gateway, CloudWatch alarms/dashboard, EventBridge schedule |
 
-- **OIDC least-privilege CI (`.github/workflows/ci.yml`):** No long-lived AWS keys in GitHub. Actions are commit-SHA pinned and Dependabot-maintained; PRs run `terraform plan` with a read-only role, and `main` deploys behind a `production` environment gate with post-deploy `e2e_check.py`. Bootstrap state is explicitly denied to the CI deploy role, and all Lambda zips build deterministically with LF line endings and fixed modes across Windows and Linux.
+- **OIDC least-privilege CI (`.github/workflows/ci.yml`):** No long-lived AWS keys in GitHub. Actions are commit-SHA pinned and Dependabot-maintained; `python` (`compileall` + `pytest`) and `terraform` (`fmt` + `validate`) run on every push/PR, while OIDC `terraform plan` (PRs) and `terraform apply` + `e2e_check.py` behind the `production` environment (`main`) activate when repository variables `PLAN_ROLE` and `DEPLOY_ROLE` are set. Bootstrap state is explicitly denied to the CI deploy role, and all Lambda zips build deterministically with LF line endings and fixed modes across Windows and Linux.
 - **Always-free tier budget:** Designed for **$0/month** (`pipeline_enabled = false` stops SQS long-polling when idle; AWS Budget alerts at 1% / `$0.10` of a `$10` threshold).
 
 ### Runbook
