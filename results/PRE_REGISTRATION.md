@@ -8,7 +8,7 @@
 ## Step 1 Findings — Scoring-Day-to-Capture Mapping
 
 Determined from `data/ingested/home-01.json` and S3 prediction-log partitions
-(`s3://drift-anchor-data-123456789012/predictions/`), read on 2026-11-28.
+(`s3://drift-anchor-data-<ACCOUNT_ID>/predictions/`), read on 2026-11-28.
 
 | Capture dir (sha256 prefix) | Source file | Sent UTC | Scoring day (partition) | Flows published |
 |---|---|---|---|---|
@@ -151,3 +151,18 @@ from home QUIC/TLS traffic for a threshold to rescue it at this sensor.
 
 *Pre-registration written: 2026-11-28.*
 *Held-out results to be filled in after Steps 3–6 are complete.*
+
+---
+
+## Post-Execution Mapping Clarification & Outcome Summary
+
+- **Step 1 mapping clarification (`day1.pcapng` and `dt=2026-11-12`):** Full parallel S3 inspection (`scratch/fast_inspect_s3.py`) showed that `day1.pcapng` (`68,274` flows) was sent on `dt=2026-11-09` under synthetic sensor `e2e-ingest-20261109123121`, while `dt=2026-11-12` had `237,268` raw rows because `day3.pcapng` (`118,714` unique `home-01` flows) was scored twice and deduplicated to `118,714` unique flows. The calibration split (`2026-11-10..2026-11-21`) therefore contains exactly `day2..day5` (`500,457` unique `home-01` flows), and the held-out split (`2026-11-25`, `2026-11-26`) contains `day6..day7` (`20,182` unique flows).
+- **Realized vs predicted (see `results/held_out_eval.json`, `results/alert_breakdown.json`):**
+  - Release-threshold FPR: **6.53%** overall (**7.79%** on Nov 25, **5.70%** on Nov 26) — inside the predicted 5–15% range.
+  - Site-calibrated FPR: **0.77%** (`0.84%` Nov 25, `0.73%` Nov 26) at the vouched 4-day calibration threshold (`0.993760`), and **0.84%** (`0.91%` Nov 25, `0.80%` Nov 26) at the mid-campaign Nov 19 threshold (`0.993414`) active at scoring time — slightly below the predicted 1–5% range.
+  - Alerts/day at site threshold: **78.0/day** (67 and 89) at `0.993760` (and **85.0/day**, 73 and 97, at `0.993414`).
+  - Scan detector (`trw_scan`): **0** true positives; **7** false alarms on held-out days (3 on Nov 25, 4 on Nov 26) on outbound 443/53/7680 flows due to 802.11 split-routing.
+  - **Decision rule outcome (`N = 50`):** **78.0 > 50** → **Measured negative result** on the raw counts (note: invalidated as a clean benign test by the capture bug below).
+- **Post-execution capture-context & validity note:** Forensic inspection showed the captures were **not** a personal home network: `day2`–`day5` captured ambient traffic on an open shared Wi-Fi segment (`1,926–4,010` source IPs, `57–83%` mDNS), while `day6`–`day7` were captured on a WPA2-encrypted Wi-Fi segment where `dot11_to_ethernet()` dropped 100% of inbound `Protected=1` frames (`100.0%` `resp_pkts == 0` on `:443`). `day6`–`day7` are retired as corrupted; the headline real-network result is instead the uncorrupted `day2`–`day5` bidirectional TLS/QUIC subgroup FPR (`35.51%` / `10.14%` on `quic,ssl` and `36.23%` / `11.17%` on `ssl`, see `results/real_wifi_tls_quic_fpr.json`). Network SSIDs and internal IPs are redacted across docs and reports.
+- **Public-release privacy edit note:** Verified against the pre-registration commit (`d549572`, scrubbed from original `4748b02`): only the AWS account ID on line 11 (`123456789012` → `<ACCOUNT_ID>`) and generic network wording for public release were changed; no hypothesis, prediction, threshold, or methodology text was altered.
+

@@ -54,3 +54,9 @@ infra/.build/
 
 # Local build output
 /.build/
+
+# Raw packet captures and private session notes
+*.pcapng
+*.pcap
+*.etl
+PROJECT_CONTEXT.md

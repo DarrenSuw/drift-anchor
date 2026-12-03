@@ -6,6 +6,16 @@ pipeline (SQS → Lambda → DynamoDB/S3, IAM-authorised API, daily drift
 monitoring), deployed by Terraform through GitHub Actions OIDC, and sized to
 stay inside the AWS always-free tier.
 
+## Key Findings
+
+- **The official UNSW-NB15 train/test split leaks data.** 8,541 test rows (10.4%) have exact feature matches in training; fixed via dedup, conflict-drop, and a fresh stratified split with zero post-split leakage.
+- **Worms detection is a 2015 simulation fingerprint, not learned behavior.** Removing 5 TTL/service/state features drops Worms F1 by 20pp (0.86 → 0.66); 12 of 33 remaining features have `<=3` distinct values for this class alone.
+- **`ct_*` aggregation features are load-bearing, not just an artifact source.** Removing them costs Shellcode 28pp F1 and raises FPR-on-Normal by 4.6pp — they genuinely suppress false alarms, independent of the Worms finding.
+- **The live model fails in both directions on independent benchmarks.** On CSE-CIC-IDS2018, `xgb-live-v2.1` (`L6_live`) detects 1 of 2,234,214 attack flows while false-alarming on 7.1–7.5% of ordinary-host traffic (64.3% of alerts on TLS, 24.2% TLS FPR) — a SHAP-traced spurious correlation with UNSW-NB15's HTTPS byte/packet envelope; on CTU-13 real 2011 malware, genuine non-`dns`/`http` Botnet recall collapses to **`0.64%`** (`0.48%` `Neris`, `0.69%` `RBot`, `1.18%` `Virut`), while stripping `dns`/`http` drops clean `scen9_normal` FPR from `12.94%` (`51.43%` on `dns`/`http`) to **`2.36%`** (`9 / 382`) — showing both apparent hits (`18.59%` `Neris`) and benign false alarms stem from generic `dns`/`http` flow-shape miscalibration rather than botnet behavior.
+- **Real Wi-Fi captures exposed both a parser defect and base-rate masking.** Uncorrupted captures (`day2`–`day5`) show 35–36% false alarms on TLS/QUIC diluted to 0.99% by ambient mDNS, while two WPA2 days (`day6`–`day7`) silently dropped encrypted inbound frames during 802.11→Ethernet conversion; an upstream quality guard now rejects asymmetric captures before publish.
+
+---
+
 **Headline (test split, untouched until the end; every choice made on validation):**
 
 | | Value |
@@ -28,33 +38,35 @@ TCP window, jitter, RTT, loss, ISNs, HTTP/FTP joins) add nothing measurable.
 The paper-style L0 number is not worth the train/serve skew. Full report:
 [`results/EVALUATION.md`](results/EVALUATION.md).
 
-**And on real packets, the classifier does not transfer.** A real-Zeek lab
-benchmark ([below](#real-zeek-real-packets-lab-benchmark)) ran four attack
-tools (nmap SYN scan, nikto, an HTTP flood, SSH brute force) against a
-server and scored the captures with the served release: **0 alerts across
-4,617 attack flows.** The test-split numbers above describe UNSW-NB15, not a
-new network. That result shaped the deployment rather than being hidden:
-drift is measured against the site's own baseline (benign 0.20 PSI, every
-attack window 8.0-18.4, though diluted into an ordinary day a full port
-scan stays under the alarm, [measured](#drift-on-mixed-days)), and a
-per-source sequential scan test on the sensor raises its own alerts (it
-caught the scan the model missed).
+**Most importantly, the learned boundary breaks in both directions on independent data.**
+Scored through the exact same Zeek pipeline on CSE-CIC-IDS2018
+([below](#a-second-dataset-cse-cic-ids2018-through-real-zeek)), **`xgb-live-v2.1`
+(`L6_live` — the 21-feature Zeek-reproducible production scorer)** tracks neither
+real attacks nor ordinary benign traffic:
+- **Near-total attack miss (`1 / 2,234,214` at the `0.9560` deployed threshold):**
+  not a threshold artifact — raw `attack_score` (`1 - P(Normal)`) stays at `p99 <= 0.274`
+  on `DoS attacks-Hulk` (`1.80M` flows), `0.217` on `GoldenEye`, `0.019` on `Slowloris`,
+  and `0.0004` on `SSH-Bruteforce`, predicting `Normal` on `>99%` of attack flows even
+  at `0.5` or `0.7`. A real-Zeek lab benchmark on this machine
+  ([below](#real-zeek-real-packets-lab-benchmark)) reproduces the same collapse:
+  **0 alerts across 4,617 attack flows** (`nmap`, `nikto`, HTTP flood, SSH brute force).
+- **Elevated false alarms on ordinary HTTPS (`7.14%`–`7.51%` FPR, `64.3%` on TLS):**
+  root-caused via TreeSHAP ([below](#why-the-false-alarms-fixes-on-unsw-nb15-alone))
+  to a UNSW-NB15 training-data gap (`99.2%` of UNSW-NB15 training flows matching an
+  ordinary HTTPS byte/packet envelope — ~1 KB up, ~4 KB down, ~10 packets each way —
+  are attacks). No UNSW-NB15-only retraining fixes it.
 
-**An independent dataset says the same.** Run through the same Zeek
-pipeline, CSE-CIC-IDS2018 ([below](#a-second-dataset-cse-cic-ids2018-through-real-zeek))
-gets 1 alert on 2,234,214 attack flows and false alarms on 7.1% of
-ordinary hosts' traffic. The cause is a gap in the training data: 99% of
-UNSW-NB15's training flows shaped like an ordinary HTTPS exchange (about
-1 KB up, 4 KB down, 10 packets each way) are attacks. No change to how the
-model is trained on UNSW-NB15 alone fixes it
-([below](#why-the-false-alarms-fixes-on-unsw-nb15-alone)). Two labelled days
-from that network fix it on the server they come from: a never-seen DoS
-is detected at AUROC 1.00. They do not fix it on a server
-never labelled ([below](#does-a-little-site-data-fix-it-training-on-the-watched-network)).
-So the deployment now sets alert thresholds per sensor, from days of each
-sensor's own traffic the operator vouches for ([runbook](#runbook)). On
-that network, per-sensor thresholds bring the release's false alarms from
-6.7% of ordinary hosts' flows to 0.9%.
+Taken together, the boundary learned from 2015 IXIA simulated traffic keys on
+synthetic generation artifacts rather than transferable attack/benign signal.
+Two labelled days from the target network fix detection on the server they come
+from (AUROC 1.00 on a never-seen DoS), though not on an unlabelled server
+([below](#does-a-little-site-data-fix-it-training-on-the-watched-network)).
+So the deployment keeps the classifier strictly paired with site-baseline drift
+monitoring (`benign ~0.20 PSI`, pure attack `8.0–18.4`, though diluted in a mixed
+day — [measured](#drift-on-mixed-days)), a deterministic per-source TRW scan
+detector (which catches the lab `nmap` sweep the ML model missed), and per-sensor
+thresholds calibrated on vouched-for traffic ([runbook](#runbook)), which lower
+CSE-CIC-IDS2018 ordinary-host false alarms from `6.7%` to `0.9%` on matched flows.
 
 **Nor does it reliably catch attack families it never trained on.**
 Holding each of the nine families out of training in turn
@@ -427,16 +439,204 @@ and a toy benign mix. Each flow keeps the features it was captured with;
 interleaving the scan into benign traffic would also shift the `ct_*`
 windows of benign flows next to it.
 
+## Real network evaluation: ambient traffic on a shared open Wi-Fi segment
+
+> **Pre-registered.** Predictions and decision rule written to
+> [`results/PRE_REGISTRATION.md`](results/PRE_REGISTRATION.md) and committed
+> before any held-out numbers were examined. (Note: the pre-registration
+> initially referred to the testbed as "home Wi-Fi", whereas capture metadata
+> and source-IP counts show `day2`–`day5` were ambient traffic on an open
+> shared Wi-Fi segment and `day6`–`day7` were invalidated on a
+> WPA2-encrypted Wi-Fi segment — see postmortem below. Network SSIDs and
+> internal subnet addresses are redacted throughout.)
+
+**Setup.** Seven 802.11 monitor-mode `pktmon` captures (`day1`–`day7`, 7.1M IP
+packets after 802.11→Ethernet unwrapping via `scripts/ingest_capture.py`) were
+processed by Zeek `9.0.1`. `day1.pcapng` (68,274 flows) ran on `2026-11-09` as
+an `e2e-ingest-*` smoke run; `day2`–`day7` (520,639 unique `home-01` flows
+across six UTC scoring days) went through the production SQS → Lambda scorer
+(`xgb-live-v2.1`).
+
+**Independent vouch (Step 3 — `weird.log` + Suricata ET Open, zero model dependency).**
+All 7 captures pass without excluding any whole capture:
+1. **Zeek `weird.log`:** Potentially concerning flags (`truncated_IP_len`,
+   `DNS_label_len_gt_pkt`, `DNS_truncated_len_lt_hdr_len`, `bad_SYN_ack`,
+   `unknown_ip_version_in_tunnel`) each occur at < 1-in-10,000 flows (`weird_log_vouch.json`).
+   High-count entries (`possible_split_routing`, `data_before_established`,
+   `inappropriate_FIN`, `QUIC_spurious_short_header...`, mDNS
+   `DNS_Conn_count_too_large`) are 802.11 monitor-mode artefacts.
+2. **Suricata 7.0.17 (ET Open, 53,627 rules):** Across all 7 unwrapped pcaps
+   (`results/suricata_home_vouch.json`), Suricata raised **0 severity-1 alerts**.
+   Alerts were `ET INFO` (Spotify P2P, Windows Update P2P, STUN, Microsoft
+   Connection Test, Supabase), `SURICATA STREAM`/`checksum` events, and
+   severity-2/3 informational/TLD heuristics (`developer.api.autodesk.com`,
+   personal `.vercel.app` hosts, `html-load.cc`, and one UDP query to
+   `api-web.pl2w.top`).
+
+### Headline finding (`day2`–`day5`, clean open-network captures): base-rate masking hides 35–36% / 10–11% TLS & QUIC false alarms
+
+**What `day2`–`day5` actually captured.** Connected to an **open shared
+Wi-Fi segment (`Authentication: Open`, `Encryption: None`)**, `day2`–`day5`
+(`500,457` unique flows; `488,652` after excluding `11,805` flows flagged by
+`weird.log` or Suricata) captured **ambient traffic on a crowded shared
+segment**, not a personal home network: `1,926–4,010` distinct source IPs per
+session, `57–83%` mDNS multicast (`:5353`), `5–83` distinct ARP senders, and
+the sensor laptop accounting for only `5–16%` of flows. Because Wi-Fi encryption
+was off, `0%` of sampled 802.11 frames had `Protected=1` and TLS/QUIC flows
+captured both directions (`94.7%–98.3%` of `quic` flows had `resp_pkts > 0`).
+
+On these uncorrupted captures (`results/real_wifi_tls_quic_fpr.json`), the
+aggregate per-day false-alarm rate at the site-calibrated threshold (`0.9938`,
+built non-circularly keeping model-alerting flows in the baseline) appears to
+meet its 1% target (**`0.82%–1.10%`**, `1,113–1,359` alerts/day across
+`105k–147k` flows). **Breaking down by service reveals that aggregate number
+is a base-rate-masking artefact** — `410,667` mDNS/DNS broadcast flows dilute
+the `11,030` bidirectional TLS/QUIC flows that actually matter:
+
+| Service (`day2`–`day5`, `dpkts > 0` bidirectional) | Bidirectional flows | FPR @ release (`0.9560`) | Alerts @ `0.9560` | FPR @ site (`0.9938`) | Alerts @ `0.9938` |
+|---|---:|---:|---:|---:|---:|
+| **`quic,ssl`** | 5,683 | **35.51%** | 2,018 | **10.14%** | 576 |
+| **`ssl`** | 5,347 | **36.23%** | 1,937 | **11.17%** | 597 |
+| `dns` (bidirectional subset) | 17,097 | **21.35%** | 3,651 | **2.13%** | 364 |
+| `http` | 151 | 11.92% | 18 | 3.31% | 5 |
+| `-` (unlabeled) | 7,203 | 4.83% | 348 | 0.69% | 50 |
+| *All `day2`–`day5` flows (incl. 410k mDNS)* | *500,457* | *4.82%* | *24,112* | *0.99%* | *4,974* |
+
+Even after per-sensor calibration on `488,652` vouched flows, **1 in 10
+bidirectional TLS and QUIC connections still triggers a false alarm**
+(`10.14%` on `quic,ssl`, `11.17%` on `ssl`; `35.5%–36.2%` at the release
+threshold). Per-sensor thresholding only looked like it reached `~1%` because
+82% of captured flows were ambient neighbor mDNS (`0.88%` FPR overall).
+
+> **Note on `dt=2026-11-12` deduplication.** Two upload waves at `16:55–17:08`
+> and `17:09–17:32` UTC wrote `237,268` raw S3 rows for `118,714` distinct
+> `flow_id`s (multiplicity `{1: 170, 2: 118,534, 3: 10}`) because
+> `ingest_capture.py` withholds the ledger entry until a run succeeds with zero
+> batch failures. DynamoDB holds exactly `1,786` alerts for `1,786` distinct
+> alerting `flow_id`s vs `3,570` raw `alert=True` S3 rows, confirming zero
+> duplicate alerts.
+
+### Known limitation: `day6`–`day7` captures are not valid for evaluating detection performance
+
+**Every response-side feature in `L6_live` (`dbytes`, `dpkts`, `dload`, `dmean`,
+`dinpkt`, plus Zeek `conn_state`-derived `state` and downstream `ct_*` counts)
+was structurally corrupted or zeroed on `day6`–`day7`, so any model score,
+alert, or PSI produced on those captures ran on half a feature vector.** Those
+days (`2026-11-25`, `7,994` flows; `2026-11-26`, `12,188` flows;
+`results/held_out_eval.json`, `results/alert_breakdown.json`) yielded `6.53%`
+release FPR (`623` + `695` alerts), `0.77%` (`67` + `89` = `78.0/day`) at
+`0.9938` (`85.0/day` at the Nov 19 `0.9934` threshold), `max_feature_psi` of
+`6.263`/`5.508` (`sbytes` `1.043`), and `7` `trw_scan` false alarms (`> N=50`),
+**but are retired and cannot support any claim about live detection performance:**
+
+1. **Capture-pipeline defect (dominant cause):** Windows `WLAN-AutoConfig` logs
+   show the laptop switched from the open shared Wi-Fi (`day2`–`day5`) to a
+   **WPA2-encrypted Wi-Fi segment (`AES-CCMP`)** minutes before `day6`
+   (`16:26` local) and `day7` (`12:53` local). On WPA2 Wi-Fi, `pktmon --comp nics`
+   records outbound `tods=1` frames pre-encryption (`Protected=0`) and inbound
+   `fromds=1` frames pre-decryption (`Protected=1`). `dot11_to_ethernet()` in
+   `scripts/ingest_capture.py` dropped **100% of sampled inbound AP→client
+   frames** (`140,406/140,406` on `day6`, `147,496/147,511` on `day7`; `1.22M`
+   and `1.43M` total dropped frames), leaving **`100.0%` of `day6`–`day7`
+   `tcp/443` (`2,733/2,733` and `4,248/4,248`) and `udp/443` (`1,567/1,567`
+   and `1,844/1,844`) flows with `resp_pkts == 0`**. Every response-direction
+   quantity collapsed to zero (`dbytes == 0`, `dpkts == 0`), producing half a
+   feature vector and causing the `6.26` PSI spike, `84%` UDP alert mix, and
+   all `7/7` held-out `trw_scan` false alarms. (`10/11` total `trw_scan` alerts
+   across the campaign had `resp_pkts == 0`, confirming single-client 802.11
+   monitor mode cannot substitute for a wired span port or router tap.)
+2. **Subnet shift (secondary):** `day6`–`day7` also landed on a
+   different `/19` subnet with `10–100×` fewer neighbor broadcasts (`2` ARP
+   senders vs `5–83`, `1.5–2.7%` mDNS vs `57–83%`, `0` Spotify P2P). In
+   `src/inference/drift.py`, `EPS = 1e-4` prevents unsmoothed `0/0` PSI
+   blow-ups, and `sbytes` shows zero quantile-bin collapse (`10` clean deciles
+   of `9.5%–10.7%` in `site.json`, yet `PSI = 1.043` on `2026-11-25`) —
+   confirming the `5.51–6.26` PSI reflects both cause (1)'s `Protected=1`
+   response collapse and cause (2)'s subnet/mDNS shift, not an `EPS` bug.
+3. **Hard ingestion enforcement & non-recovery decision:** `scripts/ingest_capture.py`
+   now enforces `check_capture_quality()` in `main()` before `build_messages()`
+   or SQS publishing — rejecting captures outright (exit code `1`, no messages
+   built or sent unless `--allow-asymmetric` is explicitly passed) when
+   `protected_data_share > 25%`, `fromds_protected_share > 50%`, or `>80%` of
+   `:443` flows have `resp_pkts == 0`. Offline WPA2-Personal PSK decryption of
+   `day6`–`day7` is intentionally **not** pursued because a shared passphrase
+   covers other users' traffic as well; future captures will only be taken on
+   explicitly authorized single-user networks after verifying acceptable-use
+   policy.
+
+### Decision on TLS/QUIC traffic (explicit scoping choice)
+
+Clean `day2`–`day5` evidence (`10.14%–11.17%` subgroup FPR on bidirectional
+`ssl`/`quic,ssl` even after site thresholding) shows the current 21-feature
+flow classifier cannot reliably separate benign TLS/QUIC from attacks:
+- **Current disposition (default — scoped out):** Treat the `L6_live` flow
+  model as unfit for purpose on `ssl` and `quic,ssl` service classes, and
+  suppress model alerting on those classes in deployment rather than claiming
+  per-sensor calibration solves them.
+- **Bounded follow-on option (not started; requires clean authorized capture):**
+  If reopened later on clean, authorized single-user captures, evaluate adding
+  2–3 `ssl.log` handshake signals (SNI rarity against a site allowlist,
+  certificate validity/self-signed flag, JA3/JA4 rarity) strictly for `ssl`/`quic`
+  — rather than redesigning the full feature set or returning to uncorrupted
+  suppression tweaks before new data exists.
+
+Across the project, three independent checks reached the same conclusion from
+different angles: Worms simulation fingerprinting in UNSW-NB15, `ct_*` / HTTPS
+attack skew on CSE-CIC-IDS2018, and here base-rate-masked `35–36%` TLS/QUIC
+false alarms alongside catching a silent WPA2 capture-pipeline defect. Each time,
+digging past the flattering aggregate metric exposed why a 2015 synthetic testbed
+does not transfer directly to modern encrypted networks.
+
+**Suricata (ET Open) comparison on lab attack pcaps (Step 7).** Running
+Suricata `7.0.17` (53,627 ET Open rules) across the 6 preserved `zeek_lab.py --keep`
+pcaps (`data/lab/20261201T160556Z`, `results/suricata_lab_comparison.json`):
+
+| Phase | Flows | ML model alerts | TRW scan detector | Suricata (default `EXTERNAL_NET=!$HOME_NET`) | Suricata (`EXTERNAL_NET=any`) |
+|---|---:|---:|---:|---|---|
+| `baseline` / `benign` | 146 each | 0 | 0 | 0 threat sigs (offload csum + `SimpleHTTP` info) | +1 `ET INFO POSSIBLE Web Crawl using Curl` |
+| `scan` (`nmap -sS` + `-sV`) | 1,032 | **0** | **1** | **Caught (`-sV` UA):** `Possible Nmap User-Agent` (4) | **Caught (`-sV` UA):** `Nmap Scripting Engine` + `Nmap User-Agent` (8) |
+| `web_scan` (`nikto`) | 2,094 | **0** | 0 | 0 threat sigs (missed: both hosts RFC1918) | **Caught (40+ sigs, 299 alerts):** XSS, `/etc/passwd`, PHP cmd, `GPL EXPLOIT` |
+| `http_flood` (`ab -n 2000`) | 1,288 | **0** | 0 | 0 threat sigs (missed: both hosts RFC1918) | **Tool UA only (1):** `ET INFO ApacheBenchmark Tool User-Agent` |
+| `ssh_bruteforce` (`hydra`) | 27 | **0** | 0 | 0 threat sigs (missed: both hosts RFC1918) | **Caught (7 alerts):** `ET SCAN Potential SSH Scan` + `LibSSH BruteForce Attack` |
+
+With `EXTERNAL_NET=any` (required when attacker and victim share RFC1918
+`172.18.0.0/16` — default `!$HOME_NET` catches only **1 of 4**), Suricata with
+ET Open catches **3 of 4** attack phases by attack/scan behavior (`scan` `-sV`
+User-Agent, `web_scan` 40+ exploit/XSS rules, `ssh_bruteforce` SSH brute-force
+rules), **0 of 4** flood-behavior detections (flagging `http_flood` only via a
+coincidental `ET INFO ApacheBenchmark Tool User-Agent Detected` string match,
+not flood volume — a custom script or browser UA would pass unnoticed). The ML
+model catches **0**. The sensor's TRW scan detector catches **1** (the `nmap` SYN
+sweep itself, which ET Open's ruleset did not flag via SYN count — Suricata only
+flagged the `-sV` HTTP probe's User-Agent). Suricata is the right tool for known
+attack signatures; the ML model's role is detecting behavioral anomalies from the
+distribution it was trained on, which neither these lab attacks nor modern home
+QUIC traffic match.
+
+Full evaluation artefacts: [`results/PRE_REGISTRATION.md`](results/PRE_REGISTRATION.md),
+[`results/real_wifi_tls_quic_fpr.json`](results/real_wifi_tls_quic_fpr.json),
+[`results/weird_log_vouch.json`](results/weird_log_vouch.json),
+[`results/suricata_home_vouch.json`](results/suricata_home_vouch.json),
+[`results/held_out_eval.json`](results/held_out_eval.json),
+[`results/alert_breakdown.json`](results/alert_breakdown.json),
+[`results/suricata_lab_comparison.json`](results/suricata_lab_comparison.json).
+
+---
+
 ## A second dataset: CSE-CIC-IDS2018 through real Zeek
 
 Everything above is UNSW-NB15 or a lab on one machine. `python
-scripts/cic_ids2018.py fetch` then `evaluate` puts the served release in
-front of an independent corpus: CSE-CIC-IDS2018 (Sharafaldin, Habibi
-Lashkari & Ghorbani, 2018), built by other people with other tools on an
-AWS network three years later.
+scripts/cic_ids2018.py fetch` then `evaluate` puts **`xgb-live-v2.1`
+(`L6_live` — the 21-feature Zeek-reproducible production scorer)** in front of
+an independent corpus: CSE-CIC-IDS2018 (Sharafaldin, Habibi Lashkari &
+Ghorbani, 2018), built by other people with other tools on an AWS network
+three years later. (`L6_live` omits the 18 Argus-only features Zeek `conn.log`
+cannot emit, while matching the 39-feature `L0_full` model in-distribution on
+UNSW-NB15 at 77.6% vs 77.9% detection at 1% val FPR.)
 - **Same pipeline as the sensor:** its raw pcaps go through real Zeek
   (`zeek/zeek:9.0.1`), the sensor's own parser, feature extractor and scan
-  test, and the release's bundle. Nothing is mapped by hand.
+  test, and the release's bundle (`threshold = 0.9560` on `1 - P(Normal)`).
+  Nothing is mapped by hand.
 - **About 1.3 GB downloaded, not 230 GB:** the data is a public S3 bucket,
   and HTTP range requests fetch only the attack victims' captures and four
   ordinary hosts per day from the day archives (36-50 GB each).
@@ -456,36 +656,53 @@ is the published window it falls in.
   a web-attack window but are documented for no attack (604 flows) are
   excluded from both counts. Before this rule they produced every "web
   attack" alert.
+- **Scope of label verification:** individual flow payloads inside the active
+  attack windows (`Hulk` `FIN 100%`, `SSH-Bruteforce` `FIN 100%`, etc.) were not
+  manually inspected, and CIC-IDS2018 has documented window/background-leakage
+  caveats in the literature (beyond the 100%-RST `SlowHTTPTest`/`FTP-BruteForce`
+  captures already flagged below); however, the uniformity of near-zero
+  `attack_score` quantiles across all remaining active attack categories makes
+  a localized labeling artifact an unlikely sole explanation.
 
-| Attack (day) | Nearest UNSW family | Attack flows | Release alerts | Connection states |
-|---|---|--:|--:|---|
-| DoS attacks-Hulk (16/02) | DoS | 1,803,685 | **0** | FIN 100% |
-| DoS attacks-GoldenEye (15/02) | DoS | 29,696 | **0** | RST 82%, FIN 9% |
-| DoS attacks-Slowloris (15/02) | DoS | 7,248 | **0** | RST 64%, REQ 31% |
-| DoS attacks-SlowHTTPTest (16/02) | DoS | 105,550 | **0** | RST 100% |
-| FTP-BruteForce (14/02) | none | 193,360 | **0** | RST 100% |
-| SSH-Bruteforce (14/02) | none | 94,237 | **0** | FIN 100% |
-| Brute Force -Web (22/02 + 23/02) | Exploits | 268 | **0** | FIN 100% |
-| Brute Force -XSS (22/02 + 23/02) | Exploits | 117 | **0** | FIN 98%, RST 2% |
-| SQL Injection (22/02 + 23/02) | Exploits | 53 | **1** | FIN 100% |
+| Attack (day) | Nearest UNSW family | Attack flows | Release alerts (`>= 0.9560`) | `attack_score` (`p90` / `p99` / `p100`) | Connection states |
+|---|---|--:|--:|---|---|
+| DoS attacks-Hulk (16/02) | DoS | 1,803,685 | **0** | `0.203 / 0.274 / 0.873` | FIN 100% |
+| DoS attacks-GoldenEye (15/02) | DoS | 29,696 | **0** | `0.051 / 0.217 / 0.742` | RST 82%, FIN 9% |
+| DoS attacks-Slowloris (15/02) | DoS | 7,248 | **0** | `0.005 / 0.019 / 0.752` | RST 64%, REQ 31% |
+| DoS attacks-SlowHTTPTest (16/02) | DoS | 105,550 | **0** | `0.005 / 0.006 / 0.312` | RST 100% |
+| FTP-BruteForce (14/02) | none | 193,360 | **0** | `0.005 / 0.006 / 0.312` | RST 100% |
+| SSH-Bruteforce (14/02) | none | 94,237 | **0** | `0.0001 / 0.0004 / 0.918` | FIN 100% |
+| Brute Force -Web (22/02 + 23/02) | Exploits | 268 | **0** | `0.253 / 0.807 / 0.937` | FIN 100% |
+| Brute Force -XSS (22/02 + 23/02) | Exploits | 117 | **0** | `0.210 / 0.791 / 0.811` | FIN 98%, RST 2% |
+| SQL Injection (22/02 + 23/02) | Exploits | 53 | **1** | `0.723 / 0.953 / 0.970` | FIN 100% |
 
 **What it shows:**
 
-- **The release detects 1 of 2,234,214 attack flows** (one SQL
-  injection), including the 1,946,617 from DoS and web attacks, families
-  UNSW-NB15 trains on. The lab result (0 of 4,617) replicates on an
-  independent dataset with real HTTP floods (Hulk, 1.8M flows), slow-rate
-  DoS and web attacks.
-- **It false-alarms on 7.1% of ordinary hosts' flows** (7.0-7.3%,
-  77,938 flows on days not looked at while diagnosing it), and 7.1% of the
-  victims' other traffic. UNSW-NB15's test split says 1.09%.
-  - That is about 1,355 false alerts per host-day of capture, and
-    effectively zero precision.
-  - **Most are TLS.** These hosts' traffic is 40.5% DNS and 19.6% TLS,
-    but 64.3% of the false alerts are TLS and 22.5% DNS. Every one of
-    UNSW-NB15's 63 training TLS (`ssl`) flows is an attack, which looked
-    like the cause. It is not: the label contributes little, and the
-    flows' shape does ([below](#why-the-false-alarms-fixes-on-unsw-nb15-alone)).
+The boundary fails in both directions simultaneously — `xgb-live-v2.1` (`L6_live`)
+neither recognizes real 2018 attacks nor separates them from ordinary benign TLS
+traffic, showing it is keyed on 2015 IXIA simulation artifacts rather than
+transferable intrusion signal:
+
+- **Near-total attack miss (`1 / 2,234,214`), even before threshold filtering:**
+  only one SQL injection flow crosses the `0.9560` deployed threshold, with `0`
+  alerts across `1,946,617` DoS and web-attack flows from families UNSW-NB15
+  trains on. Crucially, this is not just predictions falling slightly short of
+  `0.9560`: `p99` raw `attack_score` (`1 - P(Normal)`) sits at `0.2742` on `Hulk`
+  (`1.80M` flows), `0.2171` on `GoldenEye`, `0.0185` on `Slowloris`, and `0.0004`
+  on `SSH-Bruteforce`, meaning the model predicts `Normal` on `>99%` of those
+  flows even at `0.50` or `0.70`.
+- **Simultaneously, `7.14%`–`7.51%` false alarms on ordinary hosts' benign traffic:**
+  `7.14%` (`5,567 / 77,938`) on confirmation days not looked at during diagnosis
+  (`7.51%`, `5,275 / 70,209` on the Thu 15-02 diagnosis day) and `7.13%` (`678 / 9,509`)
+  on the victims' other traffic, versus `1.09%` on UNSW-NB15 test. That is about
+  1,355 false alerts per host-day of capture, and effectively zero precision.
+  - **Most are TLS (`ssl`):** ordinary hosts' traffic is `40.5%` DNS and `19.6%` TLS,
+    but `64.3%` of ordinary-host false alerts are `ssl` (`24.17%` FPR on `ssl`
+    on Thu 15-02, `3,370 / 13,945`) and `22.5%` are DNS. Every one of UNSW-NB15's
+    63 training TLS (`ssl`) flows is an attack, which looked like the cause —
+    it is not: TreeSHAP shows the `service` label contributes little (`0.172`),
+    while `ct_dst_src_ltm` (`0.644`) and byte/packet shape (`sbytes` `0.413`, `smean`
+    `0.410`, `dbytes` `0.399`) drive the alerts ([below](#why-the-false-alarms-fixes-on-unsw-nb15-alone)).
 - **Two "attacks" are failed connections, not attacks.** All
   105,550 SlowHTTPTest flows and all 193,360 FTP brute-force flows are
   refused connections (reset, no service; the dataset's own labels put
@@ -512,6 +729,108 @@ and states. The rule was fixed before its effect on held-out data was seen.
   variation.
 - **Not shipped:** a model that alerts on 6% of a network's traffic and
   detects none of its attacks is not fixed by a better 6%.
+
+---
+
+## CTU-13 (real malware, 2011–2013)
+
+CSE-CIC-IDS2018 (2018) tests synthetic/tool attacks against modern AWS hosts;
+`python scripts/ctu13.py fetch` then `evaluate` puts **`xgb-live-v2.1`
+(`L6_live` — the 21-feature Zeek-reproducible production scorer)** in front of a
+third era: real botnet malware captured in an academic containment sandbox at
+CTU Prague ([Stratosphere CTU-13](https://www.stratosphereips.org/datasets-ctu13),
+2011 captures, 2011–2013 release era) through the exact same `zeek/zeek:9.0.1` +
+`FlowFeatureExtractor` pipeline (`threshold = 0.9560`). Results:
+[`results/ctu13.json`](results/ctu13.json).
+
+**Decision not to detonate live malware:** Live malware detonation against any
+test or capture network (including home or external Wi-Fi) is intentionally
+avoided due to containment risk and minimal marginal evidentiary value when
+three prior failure mechanisms (UNSW-NB15 leakage/Worms, CSE-CIC-IDS2018
+transfer collapse, and real-Wi-Fi TLS/QUIC FPR) are already established.
+CTU-13 supplies pre-captured sandbox botnet pcaps cleanly offline — **while
+remaining a 2011–2013 capture era, not a 2026 malware sample**.
+
+**Label mapping & payload-truncation guard:**
+- **Ground truth:** CTU-13 `.binetflow` labels map `From-Botnet` → attack
+  (`Botnet`), `From-Normal` / `flow=Normal` → benign (`Normal`), joined to Zeek
+  `conn.log` on bidirectional 5-tuple (`(proto, src_ip, dst_ip)` for `icmp`)
+  within `[StartTime - 5s, StartTime + Dur + 5s]` (CEST UTC+2). **`Background`**,
+  `To-Botnet`, `To-Normal`, and unmatched flows are excluded from scoring and
+  logged per scenario (`2.75M` Background rows in Scen 1, `4.57M` in Scen 3,
+  `124k` in Scen 5, `96k` in Scen 11).
+- **Untruncated vs payload-truncated pcaps (data-integrity catch):** CTU-13
+  publishes full-packet botnet-only pcaps (`botnet-capture-*.pcap`) alongside
+  complete router captures (`*.truncated.pcap.bz2`) whose packets are truncated
+  to 54B TCP / 42B UDP / 66B ICMP. Running Zeek on those truncated pcaps turns
+  **`34.0%`** (`69,273 / 203,903` in Scenario 5) and **`63.4%`**
+  (`170,411 / 268,676` in Scenario 11) of flows into **`0`-packet `OTH` stubs**
+  (for RBot Scenario 11's ICMP flood, `126,022 / 126,038` Botnet flows collapse
+  to `0`-packet stubs!) and forces `service = '-'` on `100%` of flows. Primary
+  evaluation therefore uses **only untruncated full-packet captures (`0` zero-packet
+  stubs, full Zeek DPI)**: Scenario 1 (`Neris`), Scenario 3 (`RBot`), Scenario 5
+  (`Virut`), and Scenario 9's pre-infection `normal-capture-20110817.pcap`
+  (excluding the `72` documented external RDP scan flows from `82.162.140.147`).
+  Truncated router captures are reported separately below as diagnostics.
+
+| Scenario / Capture | Malware / Class | Flows | Alerts (`>= 0.9560`) | Rate (95% CI) | `attack_score` (`p50 / p90 / p99 / p100`) | Notes / Excluded |
+|---|---|--:|--:|--:|---|---|
+| **Scen 1 (`Neris`, full)** | Botnet | 31,277 | **5,814** | **18.59%** (18.16–19.02%) | `0.111 / 0.984 / 0.999 / 1.000` | `98.25%` of hits (`5,712`) are `dns`/`http`; non-`dns`/`http` = **`0.48%`** (`102 / 21,183`) |
+| **Scen 3 (`RBot`, full)** | Botnet | 54,838 | **378** | **0.69%** (0.62–0.76%) | `0.112 / 0.272 / 0.686 / 0.998` | `54,450` missed `service='-'`; non-`dns`/`http` = `0.69%` (`377 / 54,827`) |
+| **Scen 5 (`Virut`, full)** | Botnet | 1,525 | **58** | **3.80%** (2.95–4.89%) | `0.005 / 0.675 / 0.996 / 1.000` | `42 / 58` hits (`72.4%`) on `dns`/`http`; non-`dns`/`http` = `1.18%` (`16 / 1,357`) |
+| **Combined Primary (Scen 1+3+5)** | **Botnet** | **87,640** | **6,250** | **7.13%** (6.96–7.30%) | `0.105 / 0.831 / 0.997 / 1.000` | **`56.02%`** on `dns`/`http` (`5,755 / 10,273`); **`0.64%`** (`495 / 77,367`) on everything else |
+| **Scen 9 (`Normal`, full pre-infection)** | **Benign** | **487** | **63** | **12.94%** (10.24–16.21%) | `0.505 / 0.973 / 0.997 / 0.998` | **`51.43%`** FPR on `dns`/`http` (`54 / 105`, `53 / 95` on `dns`); `2.36%` (`9 / 382`) elsewhere |
+| *Diag: Scen 5 (`Virut`, trunc router)* | Botnet / Normal | 1,318 / 3,305 * | 323 / 654 | *24.51% / 19.79%* | `p50 0.101 / 0.153` (raw) | \* Excl. `771` bot + `6,043` norm `0`-pkt stubs (`7.00%` norm raw); `service='-'` |
+| *Diag: Scen 11 (`RBot`, trunc router)* | Botnet / Normal | 16 / 395 * | 3 / 98 | *18.75% / 24.81%* | `p99 0.020` (bot raw) | \* Excl. `75,558` ICMP bot + `673` norm `0`-pkt stubs (`0.004%` bot raw across `75,574`, `9.18%` norm raw) |
+
+**Scenario 1 (`Neris`), aggregate Botnet, & Scenario 9 (`Normal`) partition: `dns`/`http` vs everything else**
+
+| Slice | Partition | Flows | Alerts (`>= 0.9560`) | Rate (95% CI) | Share of Slice Alerts |
+|---|---|--:|--:|--:|--:|
+| Scen 1 (`Neris`) | `dns` only | 8,858 | 5,106 | **57.64%** (56.61–58.67%) | 87.82% |
+| Scen 1 (`Neris`) | `http` only | 1,236 | 606 | **49.03%** (46.25–51.81%) | 10.42% |
+| Scen 1 (`Neris`) | `dns` or `http` | 10,094 | 5,712 | **56.59%** (55.62–57.55%) | **98.25%** |
+| **Scen 1 (`Neris`)** | **Non-`dns`/`http` (everything else)** | **21,183** | **102** | **0.48%** (0.40–0.58%) | 1.75% |
+| Combined Primary (1+3+5) | `dns` or `http` | 10,273 | 5,755 | **56.02%** (55.06–56.98%) | **92.08%** |
+| **Combined Primary (1+3+5)** | **Non-`dns`/`http` (everything else)** | **77,367** | **495** | **0.64%** (0.59–0.70%) | 7.92% |
+| Scen 9 (`Normal`, benign) | `dns` or `http` | 105 | 54 | **51.43%** (41.99–60.77%) | **85.71%** |
+| **Scen 9 (`Normal`, benign)** | **Non-`dns`/`http` (everything else)** | **382** | **9** | **2.36%** (1.24–4.42%) | 14.29% |
+
+**Excluded flows per primary scenario** (matching Zeek `conn.log` directly against full `.binetflow` buckets):
+
+| Scenario | Zeek Total Flows | Scored (`Botnet` / `Normal`) | `Background` | `To-Botnet` / `To-Normal` | `Time_mismatch` | `Unmatched` (no join) | Ext. RDP Attack |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Scen 1 (`Neris`) | 31,735 | 31,277 (98.56%) | 363 (1.14%) | 0 | 0 | 95 (0.30%) | — |
+| Scen 3 (`RBot`) | 62,936 | 54,838 (87.13%) | 4,382 (6.96%) | 0 | 14 (0.02%) | 3,702 (5.88%) | — |
+| Scen 5 (`Virut`, full) | 1,549 | 1,525 (98.45%) | 10 (0.65%) | 0 | 0 | 14 (0.90%) | — |
+| Scen 9 (`Normal`, full) | 559 | 487 (87.12%) | — | — | — | — | 72 (`82.162.140.147`) |
+
+**What it shows:**
+
+**Across all three malware families, genuine detection of malware behavior is near zero (`0.64%` on non-`dns`/`http` flows: `0.48%` on `Neris`, `0.69%` on `RBot`, `1.18%` on `Virut`), while Scenario 1's `18.59%` headline recall is an artifact of the exact same spurious `dns`/`http` correlation that drives `12.94%` false alarms on clean Scenario 9 VMs:**
+- **The apparent `Neris` recall (`18.59%`) vanishes outside `dns`/`http`:** `98.25%` of `Neris`'s alerts (`5,712 / 5,814`) come from plain UDP/53 `dns` (`57.64%`) and `http` (`49.03%`) flows — the exact same rate at which `xgb-live-v2.1` false-alarms on clean `scen9_normal` (`51.43%` on `dns`/`http`, `55.79%` on `dns` alone = `53 / 63` benign alerts). On the `21,183` non-`dns`/`http` `Neris` flows, detection drops to **`0.48%`** (`102 / 21,183`), lower than `RBot` (`0.69%`).
+- **Exclusions do not skew the denominator:** `Scen 1` (`98.56%`) and `Scen 5` (`98.45%`) match `.binetflow` almost completely (`0` `To-Botnet`/`To-Normal` exclusions); `Scen 3` excludes `6.96%` `Background` + `5.88%` `Unmatched` flows cleanly without filtering out an attack subtype.
+- **Both sides tighten to one unified explanation once `dns`/`http` is stripped:** outside `dns`/`http`, recall settles to a near-zero floor (`0.48%–1.18%` across all three botnet families: `0.64%` combined) **and** Scenario 9 `Normal` FPR drops from `51.43%` (`54 / 105` on `dns`/`http`) down to **`2.36%`** (`9 / 382`, near the `1%` UNSW-NB15 calibration target). The model's apparent behavior on CTU-13 — both its "detections" and its false alarms — is explained almost entirely by one generic miscalibration on `dns`/`http` flow shape rather than any botnet-specific signal.
+- **On `Normal` traffic, raw untruncated FPR mirrors CSE-CIC-IDS2018:** `12.94%` (`63 / 487`) on untruncated `scen9_normal`, and `19.79%` (`654 / 3,305`) / `24.81%` (`98 / 395`) on non-zero-packet `Normal` flows in truncated router captures (Scenarios 5 & 11, where `service='-'` across `100%` of flows).
+
+### Inverted behavioral signal: botnet churn and half-open states push toward `Normal`
+
+Like the UNSW-NB15 Worms fingerprint (where simulation artifacts fabricated `0.86` F1), TreeSHAP across **`2,000` sampled missed Botnet flows** (`81,390` primary misses, `mean attack_score = 0.1621`) reveals the mirror-image pathology — **actual botnet-like behavioral signatures actively push `xgb-live-v2.1` *toward* `Normal`**:
+
+- **`state` (`mean |SHAP| = 0.8520`, signed `-0.8498`):** `1,687` of `2,000` sampled missed flows are `REQ` (unanswered outbound connection attempts) and `167` are `RST`; both strongly suppress `attack_score` (replicating the `0`-alert blind spot on lab `nmap` scans and UNSW-NB15's Normal-heavy `RST` slice).
+- **`ct_src_ltm` (`mean |SHAP| = 0.6499`, signed `-0.6499`):** median raw value is **`99.0`** (`p90 = 100.0` — an infected host accounting for 99–100 of the last 100 flows). Rather than flagging host-level burst/scan fan-out as suspicious, `xgb-live-v2.1` treats `ct_src_ltm = 99–100` as reassuring (`Normal`).
+- **`spkts` (`0.5122`, signed `-0.5073`, `p50 = 2.0`), `proto` (`0.4682`, signed `-0.4440`), and `dinpkt` (`0.3747`, signed `-0.3691`):** short probe flows with zero reply timing push further toward `Normal`, overwhelming the positive contribution of `ct_dst_src_ltm` (`0.9824`, signed `+0.8798`, `p50 = 2.0`).
+
+### Capability & dataset coverage
+
+| Evaluation Regime | Era | Status | Measured Result (`xgb-live-v2.1`) |
+|---|---|---|---|
+| **In-distribution benchmark** (`UNSW-NB15` deduped test) | 2015 | Covered | `77.6%` detection @ `1.09%` FPR (`0.708` macro F1) |
+| **Independent real-network corpus** (`CSE-CIC-IDS2018`) | 2018 | Covered | `1 / 2,234,214` attack alerts; `7.14%`–`7.51%` ordinary-host FPR (`24.2%` TLS) |
+| **Offline real malware + benign** (`CTU-13` Scen 1, 3, 5, 9) | 2011–2013 | Covered | **`0.64%`** genuine non-`dns`/`http` Botnet recall (`0.48%` `Neris`, `0.69%` `RBot`, `1.18%` `Virut`); `7.13%` aggregate confounded by `dns`/`http`; **`12.94%`** untruncated `Normal` FPR |
+| **Live local attack lab** (`nmap`, `nikto`, `ab`, `hydra`) | 2026 | Covered | `0 / 4,441–4,617` ML alerts (TRW caught `nmap` scan; Suricata `3/4` behavior) |
+| **Live ambient benign** (`home-01` shared Wi-Fi) | 2026 | Covered (`ssl`/`quic` scoped out) | `0.99%` aggregate masked `35–36%` TLS/QUIC FPR (`10–11%` @ site threshold); `day6`–`day7` retired |
+| **Modern Real Bad Data** | **2026** | **Yes (offline, public corpus — CTU-13, 2011–2013 era), not live-detonated** | See [above](#ctu-13-real-malware-20112013) for the decision not to run live malware against any network (including the home/shared Wi-Fi captures) due to containment risk and low marginal evidentiary value given three existing generalization-failure results. Modern 2026 real-world malware remains intentionally unfilled by design choice. |
 
 ## Why the false alarms? Fixes on UNSW-NB15 alone
 

@@ -1,0 +1,156 @@
+{
+  "model_version": "xgb-live-v2.1",
+  "release_threshold": 0.9559602737426759,
+  "site_threshold_vouched": 0.9937595,
+  "capture_context": "Open shared Wi-Fi segment (ambient multi-host traffic, 1926-4010 distinct orig_h IPs, 57-83% mDNS)",
+  "per_day": {
+    "2026-11-10": {
+      "capture": "day2",
+      "flows": 147315,
+      "alerts_at_release_threshold": 4990,
+      "fpr_at_release_threshold": 0.03387299324576588,
+      "alerts_at_site_threshold": 1201,
+      "fpr_at_site_threshold": 0.008152598173980926
+    },
+    "2026-11-12": {
+      "capture": "day3",
+      "flows": 118714,
+      "alerts_at_release_threshold": 7177,
+      "fpr_at_release_threshold": 0.0604562225179844,
+      "alerts_at_site_threshold": 1301,
+      "fpr_at_site_threshold": 0.010959111814950217
+    },
+    "2026-11-19": {
+      "capture": "day4",
+      "flows": 104806,
+      "alerts_at_release_threshold": 3671,
+      "fpr_at_release_threshold": 0.035026620613323664,
+      "alerts_at_site_threshold": 1113,
+      "fpr_at_site_threshold": 0.01061962101406408
+    },
+    "2026-11-21": {
+      "capture": "day5",
+      "flows": 129622,
+      "alerts_at_release_threshold": 8274,
+      "fpr_at_release_threshold": 0.0638317569548379,
+      "alerts_at_site_threshold": 1359,
+      "fpr_at_site_threshold": 0.010484331363503109
+    }
+  },
+  "all_flows_by_service": {
+    "dns": {
+      "flows": 410667,
+      "alerts_release": 17368,
+      "fpr_release": 0.042292,
+      "alerts_site": 3616,
+      "fpr_site": 0.008805
+    },
+    "-": {
+      "flows": 78329,
+      "alerts_release": 2744,
+      "fpr_release": 0.035032,
+      "alerts_site": 178,
+      "fpr_site": 0.002272
+    },
+    "quic,ssl": {
+      "flows": 5851,
+      "alerts_release": 2022,
+      "fpr_release": 0.345582,
+      "alerts_site": 576,
+      "fpr_site": 0.098445
+    },
+    "ssl": {
+      "flows": 5371,
+      "alerts_release": 1938,
+      "fpr_release": 0.360827,
+      "alerts_site": 597,
+      "fpr_site": 0.111152
+    },
+    "http": {
+      "flows": 151,
+      "alerts_release": 18,
+      "fpr_release": 0.119205,
+      "alerts_site": 5,
+      "fpr_site": 0.033113
+    },
+    "quic": {
+      "flows": 46,
+      "alerts_release": 18,
+      "fpr_release": 0.391304,
+      "alerts_site": 0,
+      "fpr_site": 0.0
+    },
+    "dhcp": {
+      "flows": 25,
+      "alerts_release": 4,
+      "fpr_release": 0.16,
+      "alerts_site": 2,
+      "fpr_site": 0.08
+    },
+    "quic,ssl,ayiya": {
+      "flows": 14,
+      "alerts_release": 0,
+      "fpr_release": 0.0,
+      "alerts_site": 0,
+      "fpr_site": 0.0
+    }
+  },
+  "bidirectional_flows_dpkts_gt_0_by_service": {
+    "dns": {
+      "flows": 17097,
+      "alerts_release": 3651,
+      "fpr_release": 0.213546,
+      "alerts_site": 364,
+      "fpr_site": 0.02129
+    },
+    "-": {
+      "flows": 7203,
+      "alerts_release": 348,
+      "fpr_release": 0.048313,
+      "alerts_site": 50,
+      "fpr_site": 0.006942
+    },
+    "quic,ssl": {
+      "flows": 5683,
+      "alerts_release": 2018,
+      "fpr_release": 0.355094,
+      "alerts_site": 576,
+      "fpr_site": 0.101355
+    },
+    "ssl": {
+      "flows": 5347,
+      "alerts_release": 1937,
+      "fpr_release": 0.362259,
+      "alerts_site": 597,
+      "fpr_site": 0.111651
+    },
+    "http": {
+      "flows": 151,
+      "alerts_release": 18,
+      "fpr_release": 0.119205,
+      "alerts_site": 5,
+      "fpr_site": 0.033113
+    },
+    "dhcp": {
+      "flows": 16,
+      "alerts_release": 3,
+      "fpr_release": 0.1875,
+      "alerts_site": 1,
+      "fpr_site": 0.0625
+    },
+    "quic,ssl,ayiya": {
+      "flows": 14,
+      "alerts_release": 0,
+      "fpr_release": 0.0,
+      "alerts_site": 0,
+      "fpr_site": 0.0
+    },
+    "quic": {
+      "flows": 6,
+      "alerts_release": 2,
+      "fpr_release": 0.333333,
+      "alerts_site": 0,
+      "fpr_site": 0.0
+    }
+  }
+}

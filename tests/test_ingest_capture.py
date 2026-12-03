@@ -19,10 +19,10 @@ def _eth(payload: bytes, ethertype: int = 0x0800) -> bytes:
 
 
 def _dot11(payload: bytes, ethertype: int = 0x0800, protected: bool = False, qos: bool = False,
-           seq: int = 0) -> bytes:
+           seq: int = 0, fromds: bool = False) -> bytes:
     """An 802.11 data frame carrying LLC/SNAP + payload (addr1=aa, addr2=bb)."""
     fc0 = (8 if qos else 0) << 4 | (2 << 2)      # subtype 8 (QoS) or 0 (data), type 2 (data)
-    fc1 = (1 << 6) if protected else 0
+    fc1 = ((1 << 6) if protected else 0) | ((1 << 1) if fromds else 0)
     hdr = (struct.pack("BB", fc0, fc1) + b"\x00\x00" + b"\xaa" * 6 + b"\xbb" * 6 + b"\xcc" * 6
            + struct.pack("<H", seq))             # sequence control
     if qos:
@@ -191,6 +191,7 @@ def test_ledger_records_what_was_sent(tmp_path, monkeypatch):
     ic.record_sent("home-01", [{"sha256": "abc", "source": "day1.pcapng"}], 80, "q")
     ledger = ic.read_ledger("home-01")
     assert ledger["abc"]["source"] == "day1.pcapng" and ledger["abc"]["flows_published_in_run"] == 80
+    assert "quality_override" not in ledger["abc"]
     assert ic.read_ledger("home-02") == {}
 
 
@@ -234,3 +235,58 @@ def test_the_same_capture_twice_in_one_run_is_sent_once(tmp_path, monkeypatch, c
     monkeypatch.setattr(ic.sys, "argv", ["ingest_capture.py", "--sensor", "home-01", str(cap), str(cap)])
     assert ic.main() == 0
     assert built == [1] and "already in this run" in capsys.readouterr().out
+
+
+def test_quality_guard_flags_protected_rx_frames_and_one_way_443(tmp_path):
+    frames = ([_dot11(b"TX%d" % i, seq=i, fromds=False, protected=False) for i in range(4)]
+              + [_dot11(b"RX%d" % i, seq=i, fromds=True, protected=True) for i in range(6)])
+    src, dst = tmp_path / "asym.pcapng", tmp_path / "out.pcap"
+    _pcapng(src, frames)
+    info = ic.normalize(src, dst)
+    assert info["protected_frames_dropped"] == 6
+    assert info["fromds_protected_share"] == 1.0
+    issues = ic.check_capture_quality(info)
+    assert len(issues) == 1 and "fromds=1" in issues[0]
+
+    # Also catches conn.log where >80% of :443 flows lost inbound replies
+    conn = tmp_path / "conn.log"
+    header = "#fields\tts\tuid\tid.orig_h\tid.orig_p\tid.resp_h\tid.resp_p\tproto\tservice\tduration\torig_bytes\tresp_bytes\tconn_state\torig_pkts\tresp_pkts\n"
+    rows = [f"1.0\tU{i}\t10.0.0.1\t50000\t1.1.1.1\t443\tudp\tquic,ssl\t1.0\t100\t0\tS0\t3\t0\n" for i in range(25)]
+    conn.write_text(header + "".join(rows), encoding="utf-8")
+    issues_conn = ic.check_capture_quality({}, conn)
+    assert len(issues_conn) == 1 and "port-443 flows have resp_pkts == 0" in issues_conn[0]
+
+
+def test_main_blocks_asymmetric_capture_unless_overridden(tmp_path, monkeypatch, capsys):
+    log = _conn_log(tmp_path / "conn.log", 10)
+    cap = tmp_path / "day6.pcapng"
+    cap.write_bytes(b"x")
+    monkeypatch.setattr(ic, "zeek_capture", lambda p: {
+        "source": str(p), "sha256": "h", "packets": 100, "duplicate_share": 0.0,
+        "deduplicated": False, "framing": "802.11", "frames_dropped_no_ip": 200,
+        "protected_frames_dropped": 200, "protected_data_share": 0.67, "fromds_protected_share": 1.0,
+        "conn_log": log,
+    })
+    monkeypatch.setattr(ic, "LEDGER_DIR", tmp_path / "ledger")
+    monkeypatch.setattr(ic.shutil, "which", lambda _: "docker")
+    monkeypatch.setattr(ic.sys, "argv", ["ingest_capture.py", "--sensor", "home-01", str(cap)])
+    assert ic.main() == 1
+    assert "QUALITY GUARD" in capsys.readouterr().out
+
+    monkeypatch.setattr(ic.sys, "argv", ["ingest_capture.py", "--sensor", "home-01", "--allow-asymmetric", str(cap)])
+    assert ic.main() == 0
+
+    from types import SimpleNamespace
+    import src.ingestion.sqs_publisher as sqs_mod
+
+    class _FakePub:
+        def publish(self, batch):
+            return SimpleNamespace(successful=len(batch), failed=0)
+
+    monkeypatch.setattr(ic, "queue_url", lambda: "https://sqs.example/q")
+    monkeypatch.setattr(sqs_mod, "SQSPublisher", _FakePub)
+    monkeypatch.setattr(ic.sys, "argv", ["ingest_capture.py", "--sensor", "home-01", "--allow-asymmetric", "--send", str(cap)])
+    assert ic.main() == 0
+    ledger = ic.read_ledger("home-01")
+    assert ledger["h"]["quality_override"] is True
+    assert len(ledger["h"]["quality_issues"]) >= 1

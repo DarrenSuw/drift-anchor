@@ -1,0 +1,647 @@
+{
+  "held_out_days": [
+    "2026-11-25",
+    "2026-11-26"
+  ],
+  "at_site_threshold_vouched_cal": {
+    "threshold": 0.9937595,
+    "total_flows": 20182,
+    "total_alerts": 156,
+    "overall_fpr": 0.007729660093152314,
+    "zeek_matched": 156,
+    "per_day": {
+      "2026-11-25": {
+        "flows": 7994,
+        "alerts": 67,
+        "fpr": 0.008381
+      },
+      "2026-11-26": {
+        "flows": 12188,
+        "alerts": 89,
+        "fpr": 0.007302
+      }
+    },
+    "by_proto": {
+      "udp": 131,
+      "tcp": 25
+    },
+    "by_service": {
+      "-": 72,
+      "quic,ssl": 58,
+      "dns": 21,
+      "ssl": 4,
+      "dhcp": 1
+    },
+    "by_service_fpr": {
+      "dns": {
+        "flows": 8584,
+        "alerts": 21,
+        "fpr": 0.00245
+      },
+      "-": {
+        "flows": 6413,
+        "alerts": 72,
+        "fpr": 0.01123
+      },
+      "ssl": {
+        "flows": 2614,
+        "alerts": 4,
+        "fpr": 0.00153
+      },
+      "quic,ssl": {
+        "flows": 2404,
+        "alerts": 58,
+        "fpr": 0.02413
+      },
+      "http": {
+        "flows": 102,
+        "alerts": 0,
+        "fpr": 0.0
+      },
+      "quic": {
+        "flows": 33,
+        "alerts": 0,
+        "fpr": 0.0
+      },
+      "dhcp": {
+        "flows": 32,
+        "alerts": 1,
+        "fpr": 0.03125
+      }
+    },
+    "by_dport": {
+      "443": 112,
+      "5353": 21,
+      "547": 18,
+      "5222": 2,
+      "3478": 1,
+      "67": 1,
+      "7680": 1
+    },
+    "by_proto_service_dport": {
+      "udp/quic,ssl/:443": 58,
+      "udp/-/:443": 32,
+      "udp/dns/:5353": 21,
+      "tcp/-/:443": 18,
+      "udp/-/:547": 18,
+      "tcp/ssl/:443": 4,
+      "tcp/-/:5222": 2,
+      "udp/-/:3478": 1,
+      "udp/dhcp/:67": 1,
+      "tcp/-/:7680": 1
+    },
+    "top_destinations": {
+      "ff02::1:2:547 (-)": 18,
+      "internal-net-01:5353 (_gdx._tcp.local)": 9,
+      "173.194.41.95:443 (signaler-pa.clients6.google.com)": 5,
+      "173.194.41.132:443 (yt4.ggpht.com)": 4,
+      "104.18.37.228:443 (-)": 3,
+      "142.251.146.6:443 (i.ytimg.com)": 3,
+      "142.251.149.6:443 (i.ytimg.com)": 3,
+      "142.251.152.4:443 (-)": 3,
+      "142.251.151.4:443 (www.youtube.com)": 3,
+      "208.103.161.2:443 (-)": 3,
+      "142.251.156.4:443 (-)": 2,
+      "ff02::fb:5353 (_googlecast._tcp.local)": 2,
+      "172.64.150.28:443 (-)": 2,
+      "173.194.41.132:443 (-)": 2,
+      "173.194.41.95:443 (-)": 2,
+      "23.55.44.79:443 (editor-api-sg.capcutapi.com)": 2,
+      "52.123.170.69:443 (go.trouter.teams.microsoft.com)": 1,
+      "173.194.118.102:443 (clientservices.googleapis.com)": 1,
+      "224.0.0.251:5353 (<mdns-host-1.local>)": 1,
+      "219.94.18.85:443 (-)": 1,
+      "142.251.148.6:443 (-)": 1,
+      "142.251.153.119:443 (www.google.com)": 1,
+      "172.64.155.209:443 (chatgpt.com)": 1,
+      "224.0.0.251:5353 (<mdns-host-2.local>)": 1,
+      "224.0.0.251:5353 (<mdns-host-3.local>)": 1
+    },
+    "by_dst_ip": {
+      "ff02::1:2": 18,
+      "224.0.0.251": 10,
+      "internal-net-01": 10,
+      "173.194.41.95": 8,
+      "173.194.41.132": 6,
+      "142.251.151.4": 4,
+      "104.18.37.228": 3,
+      "142.251.146.6": 3,
+      "142.251.149.6": 3,
+      "142.251.152.4": 3,
+      "172.217.25.234": 3,
+      "208.103.161.2": 3,
+      "142.251.80.178": 2,
+      "142.251.156.4": 2,
+      "210.187.66.12": 2,
+      "172.217.116.4": 2,
+      "173.194.41.138": 2,
+      "ff02::fb": 2,
+      "172.64.150.28": 2,
+      "157.240.236.60": 2
+    },
+    "by_sni_or_domain": {
+      "-": 73,
+      "signaler-pa.clients6.google.com": 9,
+      "_gdx._tcp.local": 9,
+      "i.ytimg.com": 8,
+      "commerce-api-sg.capcutapi.com": 5,
+      "www.youtube.com": 5,
+      "yt4.ggpht.com": 5,
+      "clientservices.googleapis.com": 4,
+      "www.google.com": 3,
+      "editor-api-sg.capcutapi.com": 3,
+      "docs.google.com": 3,
+      "_googlecast._tcp.local": 3,
+      "geminiweb-pa.clients6.google.com": 2,
+      "play.google.com": 2,
+      "go.trouter.teams.microsoft.com": 1,
+      "<mdns-host-1.local>": 1,
+      "chatgpt.com": 1,
+      "<mdns-host-2.local>": 1,
+      "<mdns-host-3.local>": 1,
+      "<mdns-host-4.local>": 1
+    },
+    "predicted_attack_type": {
+      "Fuzzers": 131,
+      "Exploits": 22,
+      "DoS": 1,
+      "Reconnaissance": 1,
+      "Backdoor": 1
+    },
+    "mean_treeshap_toward_attack_top8": {
+      "ct_dst_src_ltm": 1.0423,
+      "ct_srv_src": 0.4654,
+      "dbytes": 0.4102,
+      "sbytes": 0.4051,
+      "ct_srv_dst": 0.2775,
+      "smean": 0.2603,
+      "sload": 0.2155,
+      "proto": 0.1962
+    },
+    "treeshap_by_top_service": {
+      "-": {
+        "ct_dst_src_ltm": 1.168,
+        "ct_srv_src": 0.507,
+        "ct_srv_dst": 0.385,
+        "dbytes": 0.348,
+        "sbytes": 0.342
+      },
+      "quic,ssl": {
+        "ct_dst_src_ltm": 1.157,
+        "sbytes": 0.526,
+        "ct_srv_src": 0.491,
+        "dbytes": 0.437,
+        "ct_srv_dst": 0.299
+      },
+      "dns": {
+        "ct_dst_sport_ltm": 0.878,
+        "dbytes": 0.544,
+        "service": 0.423,
+        "proto": 0.344,
+        "ct_dst_src_ltm": 0.287
+      },
+      "ssl": {
+        "ct_dst_src_ltm": 1.219,
+        "sbytes": 1.011,
+        "ct_srv_src": 0.834,
+        "service": 0.746,
+        "dbytes": 0.489
+      }
+    }
+  },
+  "at_site_threshold_deployed": {
+    "threshold": 0.9934135000000001,
+    "total_flows": 20182,
+    "total_alerts": 170,
+    "overall_fpr": 0.008423347537409573,
+    "zeek_matched": 170,
+    "per_day": {
+      "2026-11-25": {
+        "flows": 7994,
+        "alerts": 73,
+        "fpr": 0.009132
+      },
+      "2026-11-26": {
+        "flows": 12188,
+        "alerts": 97,
+        "fpr": 0.007959
+      }
+    },
+    "by_proto": {
+      "udp": 141,
+      "tcp": 29
+    },
+    "by_service": {
+      "-": 79,
+      "quic,ssl": 62,
+      "dns": 24,
+      "ssl": 4,
+      "dhcp": 1
+    },
+    "by_service_fpr": {
+      "dns": {
+        "flows": 8584,
+        "alerts": 24,
+        "fpr": 0.0028
+      },
+      "-": {
+        "flows": 6413,
+        "alerts": 79,
+        "fpr": 0.01232
+      },
+      "ssl": {
+        "flows": 2614,
+        "alerts": 4,
+        "fpr": 0.00153
+      },
+      "quic,ssl": {
+        "flows": 2404,
+        "alerts": 62,
+        "fpr": 0.02579
+      },
+      "http": {
+        "flows": 102,
+        "alerts": 0,
+        "fpr": 0.0
+      },
+      "quic": {
+        "flows": 33,
+        "alerts": 0,
+        "fpr": 0.0
+      },
+      "dhcp": {
+        "flows": 32,
+        "alerts": 1,
+        "fpr": 0.03125
+      }
+    },
+    "by_dport": {
+      "443": 123,
+      "5353": 24,
+      "547": 18,
+      "5222": 2,
+      "3478": 1,
+      "67": 1,
+      "7680": 1
+    },
+    "by_proto_service_dport": {
+      "udp/quic,ssl/:443": 62,
+      "udp/-/:443": 35,
+      "udp/dns/:5353": 24,
+      "tcp/-/:443": 22,
+      "udp/-/:547": 18,
+      "tcp/ssl/:443": 4,
+      "tcp/-/:5222": 2,
+      "udp/-/:3478": 1,
+      "udp/dhcp/:67": 1,
+      "tcp/-/:7680": 1
+    },
+    "top_destinations": {
+      "ff02::1:2:547 (-)": 18,
+      "internal-net-01:5353 (_gdx._tcp.local)": 11,
+      "173.194.41.95:443 (signaler-pa.clients6.google.com)": 5,
+      "173.194.41.132:443 (yt4.ggpht.com)": 4,
+      "104.18.37.228:443 (-)": 3,
+      "142.251.146.6:443 (i.ytimg.com)": 3,
+      "142.251.149.6:443 (i.ytimg.com)": 3,
+      "142.251.152.4:443 (-)": 3,
+      "142.251.151.4:443 (www.youtube.com)": 3,
+      "208.103.161.2:443 (-)": 3,
+      "23.55.44.79:443 (editor-api-sg.capcutapi.com)": 3,
+      "142.251.156.4:443 (-)": 2,
+      "ff02::fb:5353 (_googlecast._tcp.local)": 2,
+      "172.64.150.28:443 (-)": 2,
+      "173.194.41.132:443 (-)": 2,
+      "173.194.41.95:443 (-)": 2,
+      "52.123.170.69:443 (go.trouter.teams.microsoft.com)": 1,
+      "173.194.118.102:443 (clientservices.googleapis.com)": 1,
+      "224.0.0.251:5353 (<mdns-host-1.local>)": 1,
+      "219.94.18.85:443 (-)": 1,
+      "142.251.148.6:443 (-)": 1,
+      "142.251.153.119:443 (www.google.com)": 1,
+      "172.64.155.209:443 (chatgpt.com)": 1,
+      "224.0.0.251:5353 (<mdns-host-2.local>)": 1,
+      "224.0.0.251:5353 (<mdns-host-3.local>)": 1
+    },
+    "by_dst_ip": {
+      "ff02::1:2": 18,
+      "internal-net-01": 12,
+      "224.0.0.251": 11,
+      "173.194.41.95": 9,
+      "173.194.41.132": 6,
+      "142.251.151.4": 4,
+      "104.18.37.228": 3,
+      "142.251.146.6": 3,
+      "142.251.149.6": 3,
+      "142.251.152.4": 3,
+      "172.217.25.234": 3,
+      "208.103.161.2": 3,
+      "23.55.44.79": 3,
+      "142.251.80.178": 2,
+      "142.251.156.4": 2,
+      "210.187.66.12": 2,
+      "172.217.116.4": 2,
+      "173.194.41.138": 2,
+      "ff02::fb": 2,
+      "172.64.150.28": 2
+    },
+    "by_sni_or_domain": {
+      "-": 80,
+      "_gdx._tcp.local": 11,
+      "signaler-pa.clients6.google.com": 9,
+      "i.ytimg.com": 8,
+      "commerce-api-sg.capcutapi.com": 5,
+      "www.youtube.com": 5,
+      "yt4.ggpht.com": 5,
+      "clientservices.googleapis.com": 4,
+      "editor-api-sg.capcutapi.com": 4,
+      "www.google.com": 3,
+      "docs.google.com": 3,
+      "_googlecast._tcp.local": 3,
+      "geminiweb-pa.clients6.google.com": 2,
+      "play.google.com": 2,
+      "go.trouter.teams.microsoft.com": 1,
+      "<mdns-host-1.local>": 1,
+      "chatgpt.com": 1,
+      "<mdns-host-2.local>": 1,
+      "<mdns-host-3.local>": 1,
+      "<mdns-host-4.local>": 1
+    },
+    "predicted_attack_type": {
+      "Fuzzers": 142,
+      "Exploits": 25,
+      "DoS": 1,
+      "Reconnaissance": 1,
+      "Backdoor": 1
+    },
+    "mean_treeshap_toward_attack_top8": {
+      "ct_dst_src_ltm": 1.0352,
+      "ct_srv_src": 0.473,
+      "dbytes": 0.4107,
+      "sbytes": 0.3974,
+      "ct_srv_dst": 0.2644,
+      "smean": 0.247,
+      "sload": 0.214,
+      "proto": 0.1929
+    },
+    "treeshap_by_top_service": {
+      "-": {
+        "ct_dst_src_ltm": 1.178,
+        "ct_srv_src": 0.533,
+        "ct_srv_dst": 0.366,
+        "sbytes": 0.355,
+        "dbytes": 0.35
+      },
+      "quic,ssl": {
+        "ct_dst_src_ltm": 1.154,
+        "sbytes": 0.512,
+        "ct_srv_src": 0.488,
+        "dbytes": 0.431,
+        "ct_srv_dst": 0.302
+      },
+      "dns": {
+        "ct_dst_sport_ltm": 0.976,
+        "dbytes": 0.554,
+        "service": 0.417,
+        "proto": 0.345,
+        "sload": 0.262
+      },
+      "ssl": {
+        "ct_dst_src_ltm": 1.219,
+        "sbytes": 1.011,
+        "ct_srv_src": 0.834,
+        "service": 0.746,
+        "dbytes": 0.489
+      }
+    }
+  },
+  "at_release_threshold": {
+    "threshold": 0.9559602737426759,
+    "total_flows": 20182,
+    "total_alerts": 1318,
+    "overall_fpr": 0.0653057179665048,
+    "zeek_matched": 1318,
+    "per_day": {
+      "2026-11-25": {
+        "flows": 7994,
+        "alerts": 623,
+        "fpr": 0.077933
+      },
+      "2026-11-26": {
+        "flows": 12188,
+        "alerts": 695,
+        "fpr": 0.057023
+      }
+    },
+    "by_proto": {
+      "udp": 1046,
+      "tcp": 272
+    },
+    "by_service": {
+      "quic,ssl": 620,
+      "-": 380,
+      "dns": 170,
+      "ssl": 135,
+      "quic": 10,
+      "http": 2,
+      "dhcp": 1
+    },
+    "by_service_fpr": {
+      "dns": {
+        "flows": 8584,
+        "alerts": 170,
+        "fpr": 0.0198
+      },
+      "-": {
+        "flows": 6413,
+        "alerts": 380,
+        "fpr": 0.05925
+      },
+      "ssl": {
+        "flows": 2614,
+        "alerts": 135,
+        "fpr": 0.05164
+      },
+      "quic,ssl": {
+        "flows": 2404,
+        "alerts": 620,
+        "fpr": 0.2579
+      },
+      "http": {
+        "flows": 102,
+        "alerts": 2,
+        "fpr": 0.01961
+      },
+      "quic": {
+        "flows": 33,
+        "alerts": 10,
+        "fpr": 0.30303
+      },
+      "dhcp": {
+        "flows": 32,
+        "alerts": 1,
+        "fpr": 0.03125
+      }
+    },
+    "by_dport": {
+      "443": 1091,
+      "5353": 110,
+      "53": 57,
+      "547": 24,
+      "5222": 9,
+      "3478": 8,
+      "1900": 7,
+      "137": 2,
+      "80": 2,
+      "61513": 1,
+      "7678": 1,
+      "50301": 1,
+      "67": 1,
+      "60324": 1,
+      "5355": 1,
+      "7680": 1,
+      "5228": 1
+    },
+    "by_proto_service_dport": {
+      "udp/quic,ssl/:443": 620,
+      "udp/-/:443": 210,
+      "tcp/ssl/:443": 132,
+      "tcp/-/:443": 119,
+      "udp/dns/:5353": 110,
+      "udp/dns/:53": 50,
+      "udp/-/:547": 24,
+      "udp/quic/:443": 10,
+      "udp/-/:3478": 8,
+      "tcp/dns/:53": 7,
+      "udp/-/:1900": 7,
+      "tcp/-/:5222": 6,
+      "tcp/ssl/:5222": 3,
+      "udp/dns/:137": 2,
+      "udp/-/:61513": 1,
+      "tcp/http/:7678": 1,
+      "udp/-/:50301": 1,
+      "udp/dhcp/:67": 1,
+      "udp/-/:60324": 1,
+      "tcp/-/:80": 1
+    },
+    "top_destinations": {
+      "internal-net-01:5353 (_gdx._tcp.local)": 44,
+      "ff02::1:2:547 (-)": 24,
+      "173.194.41.95:443 (signaler-pa.clients6.google.com)": 22,
+      "173.194.41.84:443 (accounts.google.com)": 20,
+      "172.64.155.209:443 (-)": 17,
+      "173.194.41.94:443 (beacons.gvt2.com)": 14,
+      "34.110.164.207:443 (consumer.cloud.gist.build)": 12,
+      "160.79.104.10:443 (claude.ai)": 12,
+      "internal-dns-01:53 (chatgpt.com)": 12,
+      "34.160.81.0:443 (-)": 11,
+      "142.251.156.7:443 (play.google.com)": 10,
+      "ff02::fb:5353 (_googlecast._tcp.local)": 9,
+      "208.103.161.2:443 (-)": 9,
+      "173.194.41.95:443 (-)": 9,
+      "142.251.153.4:443 (www.youtube.com)": 9,
+      "104.18.32.47:443 (-)": 8,
+      "172.217.27.3:443 (beacons.gvt2.com)": 8,
+      "172.217.118.4:443 (optimizationguide-pa.googleapis.com)": 8,
+      "173.194.118.84:443 (accounts.google.com)": 8,
+      "173.194.41.102:443 (clients4.google.com)": 7,
+      "142.251.154.2:443 (gemini.google.com)": 7,
+      "142.251.152.4:443 (-)": 7,
+      "239.255.255.250:1900 (-)": 7,
+      "104.18.39.21:443 (-)": 7,
+      "34.160.81.0:443 (o4506267787395072.ingest.sentry.io)": 7
+    },
+    "by_dst_ip": {
+      "224.0.0.251": 56,
+      "internal-dns-01": 45,
+      "internal-net-01": 45,
+      "173.194.41.95": 39,
+      "173.194.41.94": 26,
+      "ff02::1:2": 24,
+      "173.194.41.84": 20,
+      "160.79.104.10": 20,
+      "34.160.81.0": 19,
+      "172.64.155.209": 18,
+      "173.194.41.132": 14,
+      "157.240.236.60": 14,
+      "172.217.25.142": 13,
+      "173.194.41.138": 13,
+      "34.110.164.207": 12,
+      "173.194.41.113": 12,
+      "173.194.41.102": 12,
+      "104.18.32.47": 12,
+      "isp-dns-01": 12,
+      "173.194.118.84": 11
+    },
+    "by_sni_or_domain": {
+      "-": 393,
+      "beacons.gvt2.com": 48,
+      "_gdx._tcp.local": 46,
+      "play.google.com": 37,
+      "www.youtube.com": 32,
+      "optimizationguide-pa.googleapis.com": 31,
+      "signaler-pa.clients6.google.com": 30,
+      "clients4.google.com": 30,
+      "gemini.google.com": 29,
+      "accounts.google.com": 28,
+      "i.ytimg.com": 28,
+      "chatgpt.com": 22,
+      "www.google.com": 19,
+      "googleads.g.doubleclick.net": 16,
+      "editor-api-sg.capcutapi.com": 13,
+      "consumer.cloud.gist.build": 12,
+      "claude.ai": 12,
+      "web.whatsapp.com": 12,
+      "www.google.com.my": 11,
+      "clientservices.googleapis.com": 10
+    },
+    "predicted_attack_type": {
+      "Fuzzers": 582,
+      "Exploits": 360,
+      "DoS": 296,
+      "Generic": 67,
+      "Reconnaissance": 12,
+      "Backdoor": 1
+    },
+    "mean_treeshap_toward_attack_top8": {
+      "ct_dst_src_ltm": 1.0993,
+      "ct_srv_src": 0.5335,
+      "sbytes": 0.3634,
+      "dbytes": 0.2952,
+      "ct_srv_dst": 0.2902,
+      "smean": 0.1914,
+      "dload": 0.1797,
+      "proto": 0.169
+    },
+    "treeshap_by_top_service": {
+      "quic,ssl": {
+        "ct_dst_src_ltm": 1.281,
+        "ct_srv_src": 0.545,
+        "ct_srv_dst": 0.373,
+        "dbytes": 0.302,
+        "sbytes": 0.298
+      },
+      "-": {
+        "ct_dst_src_ltm": 1.221,
+        "ct_srv_src": 0.59,
+        "ct_srv_dst": 0.335,
+        "sbytes": 0.329,
+        "dbytes": 0.267
+      },
+      "dns": {
+        "ct_dst_sport_ltm": 1.095,
+        "sbytes": 0.588,
+        "service": 0.55,
+        "ct_srv_src": 0.333,
+        "proto": 0.328
+      },
+      "ssl": {
+        "ct_dst_src_ltm": 1.241,
+        "service": 0.711,
+        "ct_srv_src": 0.625,
+        "sbytes": 0.491,
+        "dbytes": 0.426
+      }
+    }
+  }
+}

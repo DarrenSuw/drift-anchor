@@ -1,0 +1,255 @@
+{
+  "created_at": "2026-12-01T16:25:43+00:00",
+  "model_version": "xgb-live-v2.1",
+  "calibration_days": [
+    "2026-11-10",
+    "2026-11-12",
+    "2026-11-19",
+    "2026-11-21"
+  ],
+  "calibration_unique_flows": 500457,
+  "calibration_vouched_flows": 488652,
+  "calibration_excluded_weird_suricata": 11805,
+  "held_out_days": [
+    "2026-11-25",
+    "2026-11-26"
+  ],
+  "bundle_threshold": 0.9559602737426759,
+  "site_threshold_scoring_time_nov19": 0.9934135000000001,
+  "site_threshold_cal_all": 0.9936885000000001,
+  "site_threshold_cal_vouched": 0.9937595,
+  "tolerable_alerts_per_day": 50,
+  "mean_alerts_per_day_at_cal_vouched_threshold": 78.0,
+  "mean_alerts_per_day_at_scoring_time_threshold": 85.0,
+  "verdict": "NEGATIVE RESULT: too noisy. Document root cause and stop.",
+  "days": {
+    "2026-11-25": {
+      "flows": 7994,
+      "at_release_threshold": {
+        "threshold": 0.9559602737426759,
+        "alerts": 623,
+        "fpr": 0.07793345008756568
+      },
+      "at_scoring_time_site_threshold_nov19": {
+        "threshold": 0.9934135000000001,
+        "alerts": 73,
+        "fpr": 0.009131848886664998
+      },
+      "at_calibration_vouched_site_threshold": {
+        "threshold": 0.9937595,
+        "alerts": 67,
+        "fpr": 0.008381285964473356
+      },
+      "drift_vs_site_baseline": {
+        "reference": "site",
+        "max_feature_psi": 6.263196029310807,
+        "attack_score_psi": 0.4799906605465125,
+        "drifted_features": [
+          "sbytes",
+          "spkts",
+          "sload",
+          "smean",
+          "sinpkt",
+          "proto",
+          "service",
+          "state",
+          "ct_srv_src",
+          "ct_dst_ltm",
+          "ct_src_dport_ltm",
+          "ct_dst_sport_ltm",
+          "ct_dst_src_ltm",
+          "ct_src_ltm",
+          "ct_srv_dst"
+        ],
+        "top_feature_psi": {
+          "ct_src_ltm": 6.263196029310807,
+          "ct_srv_src": 5.513831019169558,
+          "ct_src_dport_ltm": 4.846520372694531,
+          "ct_srv_dst": 3.600839663242835,
+          "ct_dst_ltm": 3.5827618105267236,
+          "ct_dst_sport_ltm": 3.484279116601342
+        }
+      },
+      "drift_vs_training_reference": {
+        "max_feature_psi": 8.185800904596075,
+        "attack_score_psi": 0.7275932485288481,
+        "drifted_features_count": 19
+      }
+    },
+    "2026-11-26": {
+      "flows": 12188,
+      "at_release_threshold": {
+        "threshold": 0.9559602737426759,
+        "alerts": 695,
+        "fpr": 0.057023301608139156
+      },
+      "at_scoring_time_site_threshold_nov19": {
+        "threshold": 0.9934135000000001,
+        "alerts": 97,
+        "fpr": 0.007958647850344601
+      },
+      "at_calibration_vouched_site_threshold": {
+        "threshold": 0.9937595,
+        "alerts": 89,
+        "fpr": 0.007302264522481129
+      },
+      "drift_vs_site_baseline": {
+        "reference": "site",
+        "max_feature_psi": 5.50848271353229,
+        "attack_score_psi": 0.33062286649667294,
+        "drifted_features": [
+          "sbytes",
+          "spkts",
+          "sload",
+          "smean",
+          "sinpkt",
+          "proto",
+          "service",
+          "state",
+          "ct_srv_src",
+          "ct_dst_ltm",
+          "ct_src_dport_ltm",
+          "ct_dst_sport_ltm",
+          "ct_dst_src_ltm",
+          "ct_src_ltm",
+          "ct_srv_dst"
+        ],
+        "top_feature_psi": {
+          "ct_src_ltm": 5.50848271353229,
+          "ct_srv_src": 5.156461559065495,
+          "ct_src_dport_ltm": 4.377802139093228,
+          "ct_dst_sport_ltm": 3.4125257847857706,
+          "ct_srv_dst": 3.1455869174308715,
+          "ct_dst_ltm": 3.0879702883972215
+        }
+      },
+      "drift_vs_training_reference": {
+        "max_feature_psi": 8.347267547194349,
+        "attack_score_psi": 1.0491933009225736,
+        "drifted_features_count": 20
+      }
+    }
+  },
+  "scan_detector_trw_alerts_by_day": {
+    "2026-11-26": [
+      {
+        "flow_id": "home-01:CFWV9a4jmglPaCyhu",
+        "src_ip": "internal-net-01",
+        "dst_ip": "157.240.236.60",
+        "dst_port": 443,
+        "proto": "tcp",
+        "first_contacts": 4,
+        "failed_first_contacts": 4,
+        "llr": 5.5452
+      },
+      {
+        "flow_id": "home-01:Cosk7IaDihLUNXtV",
+        "src_ip": "internal-net-01",
+        "dst_ip": "internal-net-02",
+        "dst_port": 60602,
+        "proto": "tcp",
+        "first_contacts": 4,
+        "failed_first_contacts": 4,
+        "llr": 5.5452
+      },
+      {
+        "flow_id": "home-01:CKwbey1RMtlXhZUWwi",
+        "src_ip": "internal-net-01",
+        "dst_ip": "internal-dns-01",
+        "dst_port": 53,
+        "proto": "tcp",
+        "first_contacts": 4,
+        "failed_first_contacts": 4,
+        "llr": 5.5452
+      },
+      {
+        "flow_id": "home-01:CCjwAE3JIDDq8c6Ke4",
+        "src_ip": "internal-net-01",
+        "dst_ip": "172.67.158.238",
+        "dst_port": 443,
+        "proto": "tcp",
+        "first_contacts": 4,
+        "failed_first_contacts": 4,
+        "llr": 5.5452
+      }
+    ],
+    "2026-11-25": [
+      {
+        "flow_id": "home-01:CDw2kM21uMvVq6UKz",
+        "src_ip": "internal-net-03",
+        "dst_ip": "23.45.176.168",
+        "dst_port": 443,
+        "proto": "tcp",
+        "first_contacts": 4,
+        "failed_first_contacts": 4,
+        "llr": 5.5452
+      },
+      {
+        "flow_id": "home-01:CzjONM2ztAmI2qz0Ih",
+        "src_ip": "internal-net-03",
+        "dst_ip": "34.160.81.0",
+        "dst_port": 443,
+        "proto": "tcp",
+        "first_contacts": 4,
+        "failed_first_contacts": 4,
+        "llr": 5.5452
+      },
+      {
+        "flow_id": "home-01:C4mWVC3iL5jt1LsoA9",
+        "src_ip": "internal-net-03",
+        "dst_ip": "173.194.41.100",
+        "dst_port": 443,
+        "proto": "tcp",
+        "first_contacts": 4,
+        "failed_first_contacts": 4,
+        "llr": 5.5452
+      }
+    ],
+    "2026-11-21": [
+      {
+        "flow_id": "home-01:CbBqnHtxuvdykw4S9",
+        "src_ip": "internal-net-04",
+        "dst_ip": "104.18.43.187",
+        "dst_port": 443,
+        "proto": "tcp",
+        "first_contacts": 4,
+        "failed_first_contacts": 4,
+        "llr": 5.5452
+      }
+    ],
+    "2026-11-19": [
+      {
+        "flow_id": "home-01:CgpktC4pm05PdNBPOk",
+        "src_ip": "internal-net-04",
+        "dst_ip": "141.94.172.236",
+        "dst_port": 443,
+        "proto": "tcp",
+        "first_contacts": 6,
+        "failed_first_contacts": 5,
+        "llr": 5.5452
+      },
+      {
+        "flow_id": "home-01:CEu46U2Kw6TbXDc6f5",
+        "src_ip": "internal-net-04",
+        "dst_ip": "150.171.73.254",
+        "dst_port": 443,
+        "proto": "tcp",
+        "first_contacts": 6,
+        "failed_first_contacts": 5,
+        "llr": 5.5452
+      }
+    ],
+    "2026-11-10": [
+      {
+        "flow_id": "home-01:COlZoT1b0Mv1rXjk18",
+        "src_ip": "internal-net-05",
+        "dst_ip": "172.64.150.28",
+        "dst_port": 443,
+        "proto": "tcp",
+        "first_contacts": 4,
+        "failed_first_contacts": 4,
+        "llr": 5.5452
+      }
+    ]
+  }
+}
