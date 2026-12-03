@@ -11,9 +11,7 @@ permissions:
 env:
   AWS_REGION: ap-southeast-1
   TF_VERSION: "1.16.4"
-  # OIDC roles from infra/bootstrap; no AWS keys are stored in GitHub.
-  PLAN_ROLE: arn:aws:iam::123456789012:role/drift-anchor-gha-plan
-  DEPLOY_ROLE: arn:aws:iam::123456789012:role/drift-anchor-gha-deploy
+  # Set GitHub Actions repository variables PLAN_ROLE and DEPLOY_ROLE to enable OIDC jobs.
 
 jobs:
   python:
@@ -50,7 +48,7 @@ jobs:
 
   # Pull requests from this repo: show what would change (read-only role).
   plan:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.PLAN_ROLE != ''
     needs: [python, terraform]
     runs-on: ubuntu-latest
     permissions:
@@ -60,17 +58,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         id: creds
         continue-on-error: true
         with:
-          role-to-assume: ${{ env.PLAN_ROLE }}
+          role-to-assume: ${{ vars.PLAN_ROLE }}
           aws-region: ${{ env.AWS_REGION }}
       # A rejected assume-role says nothing about *why*. Print the claims the
       # role trust is matched against (sub/aud are not secrets; the token
       # itself is never echoed), then fail with the mismatch visible.
       - name: Explain an OIDC rejection
         if: steps.creds.outcome == 'failure'
+        env:
+          PLAN_ROLE: ${{ vars.PLAN_ROLE }}
         run: |
           token=$(curl -sH "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
@@ -96,7 +96,7 @@ jobs:
   # main: apply. The production environment is the approval gate (add
   # required reviewers in repo Settings > Environments to make it manual).
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ROLE != ''
     needs: [python, terraform]
     runs-on: ubuntu-latest
     environment: production
@@ -110,9 +110,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
-          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          role-to-assume: ${{ vars.DEPLOY_ROLE }}
           aws-region: ${{ env.AWS_REGION }}
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
