@@ -53,3 +53,12 @@ def test_script_does_not_import_the_lambda_module_at_load():
     """aws_lambda.drift builds AWS clients at import; loading the script must
     not, or it fails before --region is read on machines with no default."""
     assert not hasattr(sb, "drift")
+
+
+def test_independent_exclusion_can_keep_model_alerts():
+    rows = [_row(1, alert=True), _row(2, alert=False), _row(3, alert=True)]
+    quiet, excluded, dupes = sb.select_baseline_rows(
+        rows, exclude_flow_ids={"lab:3"}, filter_model_alerts=False
+    )
+    assert [r["flow_id"] for r in quiet] == ["lab:1", "lab:2"]
+    assert excluded == 1 and dupes == 0

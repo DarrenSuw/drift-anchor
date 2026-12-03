@@ -40,16 +40,23 @@ from inference.drift import site_reference  # noqa: E402
 MIN_ROWS = 1000  # below this, sampling noise alone moves PSI (zeek_lab: ~145 benign flows read 0.28-0.64)
 
 
-def select_baseline_rows(rows: list[dict]) -> tuple[list[dict], int, int]:
-    """One row per flow across the whole window, alerting flows left out.
+def select_baseline_rows(
+    rows: list[dict],
+    exclude_flow_ids: set[str] | None = None,
+    filter_model_alerts: bool = True,
+) -> tuple[list[dict], int, int]:
+    """One row per flow across the whole window, flagged flows left out.
 
     The drift reader de-duplicates within a day, but the scorer logs under
     the day it writes, so a delivery retried across midnight appears on two
-    days. Returns (rows, alerting left out, duplicates left out).
+    days. When `exclude_flow_ids` is given (e.g. flows flagged by Suricata or
+    weird.log) and `filter_model_alerts=False`, model-alerted flows stay in the
+    baseline so the reference is not circularly filtered by the model itself.
+    Returns (rows, excluded count, duplicates left out).
     """
     seen: set[str] = set()
     quiet: list[dict] = []
-    alerted = duplicates = 0
+    excluded = duplicates = 0
     for row in rows:
         flow_id = row.get("flow_id")
         if flow_id is not None:
@@ -57,11 +64,14 @@ def select_baseline_rows(rows: list[dict]) -> tuple[list[dict], int, int]:
                 duplicates += 1
                 continue
             seen.add(flow_id)
-        if row.get("alert"):
-            alerted += 1
+        if exclude_flow_ids and flow_id in exclude_flow_ids:
+            excluded += 1
+            continue
+        if filter_model_alerts and row.get("alert"):
+            excluded += 1
             continue
         quiet.append(row)
-    return quiet, alerted, duplicates
+    return quiet, excluded, duplicates
 
 
 def build_site_baseline(quiet: list[dict], spec: dict, days: list[str]) -> dict:
@@ -92,6 +102,10 @@ def main() -> int:
     ap.add_argument("--end", required=True, help="last UTC day of the window, YYYY-MM-DD")
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--min-rows", type=int, default=MIN_ROWS)
+    ap.add_argument("--exclude-flow-ids", type=Path,
+                    help="JSON list of flow_ids flagged by an independent check (e.g. Suricata/weird.log)")
+    ap.add_argument("--keep-model-alerts", action="store_true",
+                    help="keep flows the model alerted on (use with --exclude-flow-ids to avoid circularity)")
     ap.add_argument("--upload", action="store_true", help="write it where the drift job reads it")
     ap.add_argument("--region", default="ap-southeast-1")
     args = ap.parse_args()
@@ -115,8 +129,11 @@ def main() -> int:
         day_rows, day_synthetic = drift.read_predictions(day, spec["version"])
         rows += day_rows
         synthetic += day_synthetic
-    quiet, alerted, duplicates = select_baseline_rows(rows)
-    print(f"{spec['version']}, {days[0]}..{days[-1]}: {len(rows)} real flows; left out {alerted} alerting, "
+    exclude_ids = set(json.loads(args.exclude_flow_ids.read_text(encoding="utf-8"))) if args.exclude_flow_ids else None
+    quiet, excluded, duplicates = select_baseline_rows(
+        rows, exclude_flow_ids=exclude_ids, filter_model_alerts=not args.keep_model_alerts
+    )
+    print(f"{spec['version']}, {days[0]}..{days[-1]}: {len(rows)} real flows; left out {excluded} flagged, "
           f"{duplicates} duplicate across days, {synthetic} synthetic -> {len(quiet)} baseline rows")
     if len(quiet) < args.min_rows:
         print(f"FAIL: {len(quiet)} baseline rows, need at least {args.min_rows}; widen the window (--days)")

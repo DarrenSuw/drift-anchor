@@ -8,6 +8,7 @@ Capture only traffic you are allowed to monitor: your own devices on your
 own network. On Windows, the built-in pktmon needs an administrator
 terminal:
 
+    netsh wlan show interfaces > day1.wifi.txt   # log SSID/BSSID/channel/cipher alongside the capture
     pktmon start --capture --comp nics --pkt-size 0 --file-size 2048
     ...                                     # a few hours of normal use
     # --comp nics: log each packet once, at the network adapter
@@ -83,6 +84,9 @@ SENSOR_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")
 DUP_WINDOW = 8
 DUP_SHARE_TO_DEDUPE = 0.2
 MAX_FLOWS = 200_000
+MAX_PROTECTED_SHARE = 0.25
+MAX_UNIDIRECTIONAL_443_SHARE = 0.80
+MIN_443_FLOWS_FOR_GUARD = 20
 PCAPNG_MAGIC = b"\x0a\x0d\x0d\x0a"
 PCAPNG_IDB, PCAPNG_EPB, PCAPNG_SPB = 1, 6, 3
 DOT11_SNAP = b"\xaa\xaa\x03\x00\x00\x00"
@@ -327,8 +331,18 @@ def _convert_dot11(src: Path, dst: Path) -> dict:
     sequence and retry fields, so two distinct packets with identical IP
     bytes are not mistaken for copies. Two passes: measure, then write."""
     dropped = dups = packets = 0
+    protected_data = fromds_data = fromds_protected = 0
     recent: deque[bytes] = deque(maxlen=DUP_WINDOW)
     for _, frame in read_packets(src):
+        if len(frame) >= 2 and ((frame[0] >> 2) & 3) == 2:
+            is_prot = bool((frame[1] >> 6) & 1)
+            is_fromds = bool((frame[1] >> 1) & 1)
+            if is_prot:
+                protected_data += 1
+            if is_fromds:
+                fromds_data += 1
+                if is_prot:
+                    fromds_protected += 1
         if dot11_to_ethernet(frame) is None:
             dropped += 1
             continue
@@ -353,9 +367,17 @@ def _convert_dot11(src: Path, dst: Path) -> dict:
             sec = int(ts)
             usec = min(int((ts - sec) * 1e6), 999_999)
             g.write(struct.pack("<IIII", sec, usec, len(eth), len(eth)) + eth)
-    return {"packets": packets, "frames_dropped_no_ip": dropped,
-            "duplicate_share": round(dups / max(packets, 1), 4), "deduplicated": dedupe,
-            "packets_kept": packets - (dups if dedupe else 0)}
+    total_data = packets + protected_data
+    return {
+        "packets": packets,
+        "frames_dropped_no_ip": dropped,
+        "protected_frames_dropped": protected_data,
+        "protected_data_share": round(protected_data / max(total_data, 1), 4),
+        "fromds_protected_share": round(fromds_protected / max(fromds_data, 1), 4),
+        "duplicate_share": round(dups / max(packets, 1), 4),
+        "deduplicated": dedupe,
+        "packets_kept": packets - (dups if dedupe else 0),
+    }
 
 
 def _passthrough(src: Path, dst: Path) -> dict:
@@ -410,6 +432,43 @@ class TooManyFlows(SystemExit):
     pass
 
 
+def check_capture_quality(capture_info: dict, conn_log: Path | None = None) -> list[str]:
+    """Return human-readable reasons if an 802.11 capture lost inbound traffic
+    (e.g. pktmon recorded WPA2/WPA3 RX frames with Protected=1 pre-decryption),
+    making the resulting flows unfit for calibration or evaluation."""
+    issues: list[str] = []
+    prot_share = float(capture_info.get("protected_data_share", 0.0))
+    fromds_prot = float(capture_info.get("fromds_protected_share", 0.0))
+    if prot_share > MAX_PROTECTED_SHARE or fromds_prot > 0.5:
+        issues.append(
+            f"{prot_share:.1%} of 802.11 data frames ({capture_info.get('protected_frames_dropped', 0):,}) "
+            f"and {fromds_prot:.1%} of inbound AP->client (fromds=1) frames had Protected=1 and were dropped"
+        )
+    if conn_log and conn_log.exists():
+        tls_or_quic = one_way = 0
+        fields = None
+        with open(conn_log, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if line.startswith("#fields\t"):
+                    fields = line.split("\t")[1:]
+                elif not line.startswith("#") and fields:
+                    vals = line.split("\t")
+                    if len(vals) != len(fields):
+                        continue
+                    row = dict(zip(fields, vals))
+                    if row.get("id.resp_p") == "443":
+                        tls_or_quic += 1
+                        if row.get("resp_pkts") == "0":
+                            one_way += 1
+        if tls_or_quic >= MIN_443_FLOWS_FOR_GUARD and (one_way / tls_or_quic) > MAX_UNIDIRECTIONAL_443_SHARE:
+            issues.append(
+                f"{one_way:,}/{tls_or_quic:,} ({one_way / tls_or_quic:.1%}) port-443 flows have "
+                "resp_pkts == 0 (inbound replies missing)"
+            )
+    return issues
+
+
 def build_messages(conn_logs: list[Path], sensor: str, max_flows: int | None = None) -> list[dict]:
     """One extractor and one scan test across all captures, oldest first.
     Stops at the first flow over max_flows, before the rest is in memory."""
@@ -457,8 +516,12 @@ def record_sent(sensor: str, captures: list[dict], published: int, queue: str) -
     ledger = read_ledger(sensor)
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for c in captures:
-        ledger[c["sha256"]] = {"source": c["source"], "sent_at": at, "queue": queue,
-                               "flows_published_in_run": published}
+        entry = {"source": c["source"], "sent_at": at, "queue": queue,
+                 "flows_published_in_run": published}
+        if c.get("quality_override"):
+            entry["quality_override"] = True
+            entry["quality_issues"] = c.get("quality_issues", [])
+        ledger[c["sha256"]] = entry
     LEDGER_DIR.mkdir(parents=True, exist_ok=True)
     ledger_path(sensor).write_text(json.dumps(ledger, indent=2), encoding="utf-8")
 
@@ -483,6 +546,8 @@ def main() -> int:
                           "but never notify, and it never counts toward metrics or drift")
     ap.add_argument("--send", action="store_true", help="publish to the pipeline (default: dry run)")
     ap.add_argument("--force", action="store_true", help="send captures this sensor already sent")
+    ap.add_argument("--allow-asymmetric", action="store_true",
+                    help="allow publishing captures that fail the inbound-frame / one-way :443 quality guard")
     ap.add_argument("--max-flows", type=int, default=MAX_FLOWS)
     ap.add_argument("--region", default="ap-southeast-1")
     args = ap.parse_args()
@@ -518,6 +583,24 @@ def main() -> int:
     if not captures:
         print("nothing to send")
         return 0
+
+    quality_errors = []
+    for c in captures:
+        issues = check_capture_quality(c, c.get("conn_log"))
+        if issues:
+            c["quality_issues"] = issues
+            quality_errors.append(f"{Path(c['source']).name}: {'; '.join(issues)}")
+    if quality_errors:
+        for err in quality_errors:
+            print(f"QUALITY GUARD: {err}")
+        if not args.allow_asymmetric:
+            print("FAIL: capture dropped inbound/encrypted frames and is unfit for baseline or evaluation "
+                  "(pass --allow-asymmetric to override).")
+            return 1
+        for c in captures:
+            if c.get("quality_issues"):
+                c["quality_override"] = True
+        print("WARNING: --allow-asymmetric override active; quality_override=true will be recorded in the ledger.")
 
     messages = build_messages([c["conn_log"] for c in captures], sensor, max_flows=args.max_flows)
     print(f"{sensor}: {json.dumps(summary(messages))}")

@@ -1,128 +1,83 @@
 {
-  "299b74924061d6ec": {
-    "source": "day4.pcapng",
-    "scoring_day": "2026-11-19",
-    "total_events": 155,
-    "verdict": "OK",
-    "hard_fail_events": {},
-    "soft_flag_counts": {
-      "DNS_Conn_count_too_large": 107,
-      "QUIC_spurious_short_header_packet_threshold_crossed": 30,
-      "window_recision": 14,
-      "QUIC_max_history_length_reached": 1,
-      "DNS_RR_unknown_type": 1,
-      "premature_connection_reuse": 1,
-      "TCP_ack_underflow_or_misorder": 1
-    }
-  },
-  "2ebfd1feb750aa36": {
-    "source": "day1.pcapng",
-    "scoring_day": "not_ingested",
-    "total_events": 176,
-    "verdict": "HARD_FAIL",
-    "hard_fail_events": {
+  "day1.pcapng": {
+    "sha256_prefix": "2ebfd1feb750aa36",
+    "scoring_day": "2026-11-09 (e2e-ingest smoke)",
+    "flows": 68274,
+    "verdict": "VOUCHED",
+    "concerns": {
       "truncated_IP_len": 1
     },
-    "soft_flag_counts": {
-      "DNS_Conn_count_too_large": 164,
-      "QUIC_spurious_short_header_packet_threshold_crossed": 10,
-      "truncated_IP_len": 1,
-      "window_recision": 1
-    }
+    "systematic_failures": {},
+    "note": "truncated_IP_len\u00d71 (1.46e-05 of flows)",
+    "include_in_calibration_set": false
   },
-  "7f6772c098423545": {
-    "source": "day5.pcapng",
-    "scoring_day": "2026-11-21",
-    "total_events": 836,
-    "verdict": "HARD_FAIL",
-    "hard_fail_events": {
-      "truncated_IP_len": 5
+  "day2.pcapng": {
+    "sha256_prefix": "e12f8347a122916c",
+    "scoring_day": "2026-11-10",
+    "flows": 147315,
+    "verdict": "VOUCHED",
+    "concerns": {
+      "DNS_label_len_gt_pkt": 1
     },
-    "soft_flag_counts": {
-      "QUIC_spurious_short_header_packet_threshold_crossed": 210,
-      "DNS_Conn_count_too_large": 200,
-      "data_before_established": 177,
-      "possible_split_routing": 150,
-      "inappropriate_FIN": 42,
-      "window_recision": 34,
-      "TCP_ack_underflow_or_misorder": 5,
-      "truncated_IP_len": 5,
-      "connection_originator_SYN_ack": 4,
-      "TCP_seq_underflow_or_misorder": 4,
-      "above_hole_data_without_any_acks": 3,
-      "data_after_reset": 1,
-      "active_connection_reuse": 1
-    }
+    "systematic_failures": {},
+    "note": "DNS_label_len_gt_pkt\u00d71 (6.79e-06 of flows)",
+    "include_in_calibration_set": true
   },
-  "a18018d8fa3d51f3": {
-    "source": "day3.pcapng",
+  "day3.pcapng": {
+    "sha256_prefix": "a18018d8fa3d51f3",
     "scoring_day": "2026-11-12",
-    "total_events": 165,
-    "verdict": "HARD_FAIL",
-    "hard_fail_events": {
-      "bad_SYN_ack": 1,
+    "flows": 118714,
+    "verdict": "VOUCHED",
+    "concerns": {
       "truncated_IP_len": 4,
       "DNS_truncated_len_lt_hdr_len": 2,
+      "bad_SYN_ack": 1,
       "unknown_ip_version_in_tunnel": 1
     },
-    "soft_flag_counts": {
-      "DNS_Conn_count_too_large": 133,
-      "QUIC_spurious_short_header_packet_threshold_crossed": 12,
-      "active_connection_reuse": 7,
-      "TCP_ack_underflow_or_misorder": 4,
-      "truncated_IP_len": 4,
-      "DNS_truncated_len_lt_hdr_len": 2,
-      "bad_SYN_ack": 1,
-      "unknown_ip_version_in_tunnel": 1,
-      "window_recision": 1
-    }
+    "systematic_failures": {},
+    "note": "DNS_truncated_len_lt_hdr_len\u00d72 (1.68e-05 of flows); bad_SYN_ack\u00d71 (8.42e-06 of flows); truncated_IP_len\u00d74 (3.37e-05 of flows); unknown_ip_version_in_tunnel\u00d71 (8.42e-06 of flows)",
+    "include_in_calibration_set": true
   },
-  "db7f660941a81ef4": {
-    "source": "day7.pcapng",
-    "scoring_day": "2026-11-26",
-    "total_events": 9215,
-    "verdict": "OK",
-    "hard_fail_events": {},
-    "soft_flag_counts": {
-      "possible_split_routing": 3477,
-      "data_before_established": 3444,
-      "inappropriate_FIN": 2044,
-      "QUIC_spurious_short_header_packet_threshold_crossed": 221,
-      "above_hole_data_without_any_acks": 26,
-      "DNS_Conn_count_too_large": 2,
-      "connection_originator_SYN_ack": 1
-    }
+  "day4.pcapng": {
+    "sha256_prefix": "299b74924061d6ec",
+    "scoring_day": "2026-11-19",
+    "flows": 104806,
+    "verdict": "VOUCHED",
+    "concerns": {},
+    "systematic_failures": {},
+    "note": "clean",
+    "include_in_calibration_set": true
   },
-  "e12f8347a122916c": {
-    "source": "day2.pcapng",
-    "scoring_day": "2026-11-10",
-    "total_events": 169,
-    "verdict": "HARD_FAIL",
-    "hard_fail_events": {
-      "DNS_label_len_gt_pkt": 1
+  "day5.pcapng": {
+    "sha256_prefix": "7f6772c098423545",
+    "scoring_day": "2026-11-21",
+    "flows": 129622,
+    "verdict": "VOUCHED",
+    "concerns": {
+      "truncated_IP_len": 5
     },
-    "soft_flag_counts": {
-      "DNS_Conn_count_too_large": 138,
-      "QUIC_spurious_short_header_packet_threshold_crossed": 23,
-      "window_recision": 5,
-      "premature_connection_reuse": 1,
-      "data_after_reset": 1,
-      "DNS_label_len_gt_pkt": 1
-    }
+    "systematic_failures": {},
+    "note": "truncated_IP_len\u00d75 (3.86e-05 of flows)",
+    "include_in_calibration_set": true
   },
-  "e39b47d6847d0c38": {
-    "source": "day6.pcapng",
+  "day6.pcapng": {
+    "sha256_prefix": "e39b47d6847d0c38",
     "scoring_day": "2026-11-25",
-    "total_events": 6266,
-    "verdict": "OK",
-    "hard_fail_events": {},
-    "soft_flag_counts": {
-      "possible_split_routing": 2256,
-      "data_before_established": 2236,
-      "inappropriate_FIN": 1525,
-      "QUIC_spurious_short_header_packet_threshold_crossed": 233,
-      "above_hole_data_without_any_acks": 15,
-      "active_connection_reuse": 1
-    }
+    "flows": 7994,
+    "verdict": "VOUCHED",
+    "concerns": {},
+    "systematic_failures": {},
+    "note": "clean",
+    "include_in_calibration_set": false
+  },
+  "day7.pcapng": {
+    "sha256_prefix": "db7f660941a81ef4",
+    "scoring_day": "2026-11-26",
+    "flows": 12188,
+    "verdict": "VOUCHED",
+    "concerns": {},
+    "systematic_failures": {},
+    "note": "clean",
+    "include_in_calibration_set": false
   }
 }

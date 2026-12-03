@@ -1,0 +1,226 @@
+{
+  "lab_dir": "data\\lab\\20261201T160556Z",
+  "suricata_image": "jasonish/suricata:7.0 (7.0.17 RELEASE)",
+  "ruleset": "Emerging Threats Open (suricata-update)",
+  "phases": {
+    "baseline": {
+      "zeek_flows": 146,
+      "ml_model_alerts": 0,
+      "scan_detector_alerts": 0,
+      "suricata_default_external_net": {
+        "pkts": 4448,
+        "alerts": 4593,
+        "unique_signatures": 2,
+        "by_category": {
+          "Generic Protocol Command Decode": 4448,
+          "Misc activity": 145
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 4448,
+          "ET INFO Python SimpleHTTP ServerBanner": 145
+        }
+      },
+      "suricata_external_net_any": {
+        "pkts": 4448,
+        "alerts": 4594,
+        "unique_signatures": 3,
+        "by_category": {
+          "Generic Protocol Command Decode": 4448,
+          "Misc activity": 145,
+          "Attempted Information Leak": 1
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 4448,
+          "ET INFO Python SimpleHTTP ServerBanner": 145,
+          "ET INFO POSSIBLE Web Crawl using Curl": 1
+        }
+      }
+    },
+    "benign": {
+      "zeek_flows": 146,
+      "ml_model_alerts": 0,
+      "scan_detector_alerts": 0,
+      "suricata_default_external_net": {
+        "pkts": 4280,
+        "alerts": 4426,
+        "unique_signatures": 2,
+        "by_category": {
+          "Generic Protocol Command Decode": 4280,
+          "Misc activity": 146
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 4280,
+          "ET INFO Python SimpleHTTP ServerBanner": 146
+        }
+      },
+      "suricata_external_net_any": {
+        "pkts": 4280,
+        "alerts": 4427,
+        "unique_signatures": 3,
+        "by_category": {
+          "Generic Protocol Command Decode": 4280,
+          "Misc activity": 146,
+          "Attempted Information Leak": 1
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 4280,
+          "ET INFO Python SimpleHTTP ServerBanner": 146,
+          "ET INFO POSSIBLE Web Crawl using Curl": 1
+        }
+      }
+    },
+    "scan": {
+      "zeek_flows": 1032,
+      "ml_model_alerts": 0,
+      "scan_detector_alerts": 1,
+      "suricata_default_external_net": {
+        "pkts": 2142,
+        "alerts": 106,
+        "unique_signatures": 3,
+        "by_category": {
+          "Generic Protocol Command Decode": 94,
+          "Misc activity": 8,
+          "Web Application Attack": 4
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 94,
+          "ET INFO Python SimpleHTTP ServerBanner": 8,
+          "ET SCAN Possible Nmap User-Agent Observed": 4
+        }
+      },
+      "suricata_external_net_any": {
+        "pkts": 2142,
+        "alerts": 110,
+        "unique_signatures": 4,
+        "by_category": {
+          "Generic Protocol Command Decode": 94,
+          "Web Application Attack": 8,
+          "Misc activity": 8
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 94,
+          "ET INFO Python SimpleHTTP ServerBanner": 8,
+          "ET SCAN Nmap Scripting Engine User-Agent Detected (Nmap Scripting Engine)": 4,
+          "ET SCAN Possible Nmap User-Agent Observed": 4
+        }
+      }
+    },
+    "web_scan": {
+      "zeek_flows": 2094,
+      "ml_model_alerts": 0,
+      "scan_detector_alerts": 0,
+      "suricata_default_external_net": {
+        "pkts": 24932,
+        "alerts": 27009,
+        "unique_signatures": 4,
+        "by_category": {
+          "Generic Protocol Command Decode": 24936,
+          "Misc activity": 2073
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 24930,
+          "ET INFO Python SimpleHTTP ServerBanner": 2073,
+          "SURICATA Applayer Detect protocol only one direction": 5,
+          "SURICATA HTTP Host header invalid": 1
+        }
+      },
+      "suricata_external_net_any": {
+        "pkts": 24932,
+        "alerts": 27310,
+        "unique_signatures": 44,
+        "by_category": {
+          "Generic Protocol Command Decode": 24936,
+          "Misc activity": 2073,
+          "Web Application Attack": 152,
+          "Attempted Information Leak": 98,
+          "Potentially Bad Traffic": 29,
+          "access to a potentially vulnerable web application": 18,
+          "Attempted Administrator Privilege Gain": 2,
+          "Information Leak": 2
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 24930,
+          "ET INFO Python SimpleHTTP ServerBanner": 2073,
+          "ET WEB_SERVER Script tag in URI Possible Cross Site Scripting Attempt": 88,
+          "ET WEB_SERVER /etc/passwd Detected in URI": 83,
+          "ET WEB_SERVER Exploit Suspected PHP Injection Attack (cmd=)": 31,
+          "ET WEB_SERVER PHP ENV SuperGlobal in URI": 16,
+          "GPL EXPLOIT ISAPI .idq access": 10,
+          "GPL EXPLOIT iissamples access": 10,
+          "ET WEB_SPECIFIC_APPS WEB-PHP RCE PHPBB 2004-1315": 8,
+          "SURICATA Applayer Detect protocol only one direction": 5,
+          "ET INFO Dotted Quad Host TGZ Request": 4,
+          "ET INFO Dotted Quad Host ZIP Request": 4,
+          "GPL EXPLOIT ISAPI .idq attempt": 4,
+          "GPL WEB_SERVER .htaccess access": 3,
+          "GPL EXPLOIT .htr access": 3
+        }
+      }
+    },
+    "http_flood": {
+      "zeek_flows": 1288,
+      "ml_model_alerts": 0,
+      "scan_detector_alerts": 0,
+      "suricata_default_external_net": {
+        "pkts": 15059,
+        "alerts": 16276,
+        "unique_signatures": 2,
+        "by_category": {
+          "Generic Protocol Command Decode": 15059,
+          "Misc activity": 1217
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 15059,
+          "ET INFO Python SimpleHTTP ServerBanner": 1217
+        }
+      },
+      "suricata_external_net_any": {
+        "pkts": 15059,
+        "alerts": 16277,
+        "unique_signatures": 3,
+        "by_category": {
+          "Generic Protocol Command Decode": 15059,
+          "Misc activity": 1217,
+          "Attempted Information Leak": 1
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 15059,
+          "ET INFO Python SimpleHTTP ServerBanner": 1217,
+          "ET INFO ApacheBenchmark Tool User-Agent Detected": 1
+        }
+      }
+    },
+    "ssh_bruteforce": {
+      "zeek_flows": 27,
+      "ml_model_alerts": 0,
+      "scan_detector_alerts": 0,
+      "suricata_default_external_net": {
+        "pkts": 884,
+        "alerts": 884,
+        "unique_signatures": 1,
+        "by_category": {
+          "Generic Protocol Command Decode": 884
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 884
+        }
+      },
+      "suricata_external_net_any": {
+        "pkts": 884,
+        "alerts": 891,
+        "unique_signatures": 4,
+        "by_category": {
+          "Generic Protocol Command Decode": 884,
+          "Attempted Information Leak": 6,
+          "Attempted Administrator Privilege Gain": 1
+        },
+        "top_signatures": {
+          "SURICATA TCPv4 invalid checksum": 884,
+          "ET SCAN Potential SSH Scan OUTBOUND": 5,
+          "ET SCAN Potential SSH Scan": 1,
+          "ET SCAN LibSSH Based Frequent SSH Connections Likely BruteForce Attack": 1
+        }
+      }
+    }
+  }
+}
