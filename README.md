@@ -4,6 +4,32 @@ Network intrusion detection on UNSW-NB15: an XGBoost classifier trained strictly
 
 Rather than stopping at in-sample benchmark numbers, every phase stress-tests the model against failure modes that break production NIDS deployments — data leakage, simulation fingerprints, cross-dataset domain shift, malware sandbox corpora, and real Wi-Fi packet-capture defects — and documents what held up and what broke.
 
+**[Open the interactive pipeline replay](https://darrensuw.github.io/drift-anchor/)**: 66 held-out flows move through the served pipeline, each with its score, alert decision and TreeSHAP reasons, next to the cross-dataset results. It is a static replay scored offline by the released model, so the page makes no AWS calls (source in [`docs/`](docs/), data built by [`scripts/build_showcase.py`](scripts/build_showcase.py)). Page design credit: visual direction inspired by [Ethena](https://ethena.fi/); typefaces Funnel Display, Geist and Geist Mono (SIL Open Font License).
+
+[![Pipeline replay: a missed Backdoor flow 0.0004 below the alert threshold](docs/assets/img/replay.png)](https://darrensuw.github.io/drift-anchor/)
+
+**In short**
+
+- **Built:** a Zeek-to-AWS intrusion detection pipeline (SQS, Lambda, DynamoDB, S3, an IAM-authorised API, daily drift checks), deployed with Terraform and GitHub Actions OIDC, sized for the AWS free tier, and covered by 289 tests.
+- **Found:** the served model catches 77.6% of attacks at 1.09% false alarms on its own dataset, but only 1 of 2,234,214 attack flows on CSE-CIC-IDS2018, and it false-alarms on 36% of TLS flows on real shared Wi-Fi.
+- **Did about it:** traced each failure to a root cause, then added site-baseline drift monitoring, a deterministic port-scan detector and per-sensor thresholds instead of trusting the classifier alone.
+
+```mermaid
+flowchart LR
+  Z["Zeek sensor<br/>conn.log"] --> F["Feature extractor<br/>21 features + TRW scan test"]
+  F -->|"flow-features/v1"| Q["SQS queue"]
+  Q -->|"3 failed receives"| DLQ["DLQ + alarm"]
+  Q --> S["Scorer Lambda<br/>XGBoost bundle"]
+  S -->|"every prediction"| L[("S3 prediction log")]
+  S -->|"score >= threshold, or scan"| A[("DynamoDB alerts<br/>with TreeSHAP")]
+  A --> N["SNS email page"]
+  API["API Gateway (IAM)<br/>API Lambda"] --> A
+  API -->|"analyst verdicts"| LB[("S3 labels")]
+  E["EventBridge daily"] --> D["Drift Lambda<br/>PSI vs reference"]
+  L --> D
+  D -->|"alarm"| O["Ops email"]
+```
+
 ## Key Findings
 
 - **The official UNSW-NB15 train/test split leaks data.** 8,541 test rows (10.4%) have exact feature matches in training; fixed via deduplication, label-conflict removal, and a fresh stratified re-split with zero post-split leakage.
@@ -535,14 +561,15 @@ drift-anchor/
 |   +-- inference/                   # bundle loading, transform, decision, TreeSHAP, PSI drift
 |   +-- aws_lambda/                  # scorer.py, api.py, drift.py handlers
 |   +-- ingestion/                   # Zeek parser, FlowFeatureExtractor, TRW scan detector, SQS publisher
++-- docs/                            # static pipeline replay page (GitHub Pages), data from scripts/build_showcase.py
 +-- infra/
 |   +-- bootstrap/                   # admin stack: state bucket, budget, OIDC roles, boundary
 |   +-- modules/{ingestion,scoring,serving,monitoring}
 +-- scripts/                         # build_layer, release_model, e2e_check, export_feedback,
 |                                    # site_baseline, sensor_thresholds, ingest_capture,
 |                                    # zeek_lab, drift_dilution, cic_ids2018, cic_site_adaptation,
-|                                    # cic_false_alarms, ctu13, make_smoke_fixture
-+-- tests/                           # 281 unit, handler, contract, drift, ingestion, and parity tests
+|                                    # cic_false_alarms, ctu13, make_smoke_fixture, build_showcase
++-- tests/                           # 289 unit, handler, contract, drift, ingestion, and parity tests
 ```
 
 ---
@@ -567,7 +594,7 @@ python scripts/cic_site_adaptation.py    # results/cic_site_adaptation.json
 python scripts/cic_false_alarms.py       # ~15 min: results/cic_false_alarms.json
 python scripts/ctu13.py fetch            # Stratosphere CTU-13 pcaps + binetflow + Zeek in Docker
 python scripts/ctu13.py evaluate         # results/ctu13.json
-python -m pytest -q                      # 281 tests (parity checks run when artifacts exist)
+python -m pytest -q                      # 289 tests (parity checks run when artifacts exist)
 ```
 
 `requirements-lambda.txt` pins the Lambda layer (`numpy` + `xgboost-cpu`); `boto3` is only required on the sensor when running `DRIFT_ANCHOR_ENV=aws`.

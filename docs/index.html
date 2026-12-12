@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>drift-anchor: network intrusion detection, evaluated beyond its training data</title>
+<meta name="description" content="Replay 66 held-out network flows through the drift-anchor pipeline, scored by the released XGBoost model, with the evaluation protocol and cross-dataset results.">
+<meta name="theme-color" content="#f7f8fa">
+<link rel="canonical" href="https://darrensuw.github.io/drift-anchor/">
+<link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://darrensuw.github.io/drift-anchor/">
+<meta property="og:title" content="drift-anchor: network intrusion detection, evaluated beyond its training data">
+<meta property="og:description" content="Replay 66 held-out network flows through the drift-anchor pipeline, scored by the released XGBoost model, with the evaluation protocol and cross-dataset results.">
+<meta property="og:image" content="https://darrensuw.github.io/drift-anchor/assets/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="assets/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/FunnelDisplay-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/css/main.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="progress" id="progress" aria-hidden="true"><i></i></div>
+
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="drift-anchor, back to top">
+      <svg width="20" height="20" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 2.5 19.5 11 11 19.5 2.5 11Z" fill="none" stroke="#2348d9" stroke-width="1.5" stroke-linejoin="round"/><path d="M0.5 11h21" stroke="#0f1729" stroke-width="1.2" stroke-opacity=".5"/><circle cx="11" cy="11" r="2.2" fill="#0f1729"/></svg>
+      drift-anchor
+    </a>
+    <ul>
+      <li aria-hidden="true" style="display:contents"><span class="nav-ind" id="nav-ind"></span></li>
+      <li><a href="#replay">Replay</a></li>
+      <li><a href="#method">Method</a></li>
+      <li><a href="#results">Results</a></li>
+      <li><a href="#guardrails">Guardrails</a></li>
+    </ul>
+    <a class="btn sm" href="https://github.com/DarrenSuw/drift-anchor">View source</a>
+  </div>
+</header>
+
+<div class="hero" id="top">
+  <canvas id="field" aria-hidden="true"></canvas>
+  <div class="hero-copy" id="hero-copy">
+      <h1 id="hero-title"><span class="line"><span>Network intrusion detection,</span></span><span class="line"><span><em>evaluated beyond its training data</em></span></span></h1>
+      <p class="lede">XGBoost on Zeek flow features, served on AWS serverless, then tested on traffic from networks it never saw.</p>
+      <div class="cta" id="hero-cta">
+        <a class="btn" href="#replay">Watch the replay</a>
+        <a class="btn quiet" href="https://github.com/DarrenSuw/drift-anchor">View source</a>
+      </div>
+  </div>
+</div>
+
+<main id="main">
+<section class="block" id="replay" aria-labelledby="h-replay">
+  <div class="wrap">
+    <div class="replay-top">
+      <div class="head reveal">
+        <h2 id="h-replay">Follow flows through the pipeline</h2>
+        <p>Each dot is one network connection summarised by Zeek. It takes its colour once the model scores it. Alerts reach the alerts table and the email page; every flow, including a missed attack, is written to the prediction log.</p>
+      </div>
+      <aside class="call" id="call" aria-labelledby="call-title"></aside>
+    </div>
+
+    <div class="panel stage reveal">
+      <p class="hint-x">Swipe sideways to see the whole pipeline.</p>
+      <div class="scroll-x">
+        <div class="diagram-inner">
+          <canvas id="comets" aria-hidden="true"></canvas>
+          <svg id="pipe" viewBox="0 0 1120 360" role="img" aria-labelledby="pipe-t pipe-d">
+            <title id="pipe-t">drift-anchor serving pipeline</title>
+            <desc id="pipe-d">Zeek sensor, feature extractor, SQS queue, scorer Lambda, then a threshold gate at score 0.956. Alerts go to the DynamoDB alerts table and an SNS email page; other flows go to the S3 prediction log. A daily drift monitor reads the log and an analyst API records verdicts.</desc>
+            <g id="wires"></g><g id="nodes"></g>
+          </svg>
+        </div>
+      </div>
+      <div class="controls">
+        <div class="ctl">
+          <button class="btn sm" id="play">Play replay</button>
+          <button class="btn sm quiet" id="send">Send 1 flow</button>
+          <span class="seg-lab" aria-hidden="true">Batch</span><span class="seg" role="group" aria-label="Flows per send" id="batch">
+            <button data-n="1" aria-pressed="true">1</button><button data-n="5" aria-pressed="false">5</button><button data-n="10" aria-pressed="false">10</button>
+          </span>
+          <span class="seg-lab" aria-hidden="true" id="speed-lab">Speed</span><span class="seg" role="group" aria-label="Replay speed" id="speed">
+            <button data-speed="1" aria-pressed="true">1x</button><button data-speed="3" aria-pressed="false">3x</button><button data-speed="8" aria-pressed="false">8x</button>
+          </span>
+          <button class="btn sm quiet" id="reset">Reset</button>
+        </div>
+        <div class="tally" aria-live="polite">
+          <span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="var(--detected)"/></svg><b class="roll" id="c-detected">0</b>caught</span>
+          <span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.2" fill="#fff" stroke="var(--missed)" stroke-width="2"/></svg><b class="roll" id="c-missed">0</b>missed</span>
+          <span><svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5" fill="var(--false)"/></svg><b class="roll" id="c-false_alarm">0</b>false alarms</span>
+          <span><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="3.2" fill="var(--cleared)"/></svg><b class="roll" id="c-cleared">0</b>normal, cleared</span>
+        </div>
+      </div>
+      <p class="note" id="sample-note"></p>
+    </div>
+
+    <div class="duo">
+      <div class="panel pad reveal" id="inspector" aria-live="polite">
+        <h3>Selected flow</h3>
+        <p class="empty">Send flows or pick a point on the chart to see why the model scored a flow the way it did.</p>
+      </div>
+      <div class="panel pad reveal">
+        <h3>All 66 scores against the threshold</h3>
+        <p class="sub">Score is 1 minus P(normal), on a logit axis so close scores near 0 and 1 separate.</p>
+        <div class="legend" aria-hidden="true">
+          <span><svg width="11" height="11"><circle cx="5.5" cy="5.5" r="4.6" fill="var(--detected)"/></svg>Attack caught</span>
+          <span><svg width="11" height="11"><circle cx="5.5" cy="5.5" r="3.9" fill="#fff" stroke="var(--missed)" stroke-width="1.8"/></svg>Attack missed</span>
+          <span><svg width="11" height="11"><rect x="1.5" y="1.5" width="8" height="8" rx="1.5" fill="var(--false)"/></svg>False alarm</span>
+          <span><svg width="11" height="11"><circle cx="5.5" cy="5.5" r="3" fill="var(--cleared)"/></svg>Normal, cleared</span>
+        </div>
+        <p class="hint-x">Swipe sideways to see the full axis.</p>
+        <div class="scroll-x"><svg id="strip" viewBox="0 0 640 246" role="group" aria-label="Attack scores of all 66 replay flows"></svg></div>
+        <details>
+          <summary>Show all flows as a table</summary>
+          <div class="tbl"><table id="flow-table"><thead><tr><th scope="col">Flow</th><th scope="col">True label</th><th scope="col">Score</th><th scope="col">Outcome</th><th scope="col">Alert type</th></tr></thead><tbody></tbody></table></div>
+        </details>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="method" aria-labelledby="h-method">
+  <div class="wrap">
+    <div class="head reveal">
+      <h2 id="h-method">How it was evaluated</h2>
+      <p>Model choice, threshold and calibration were all fixed on the validation split. The test split was scored once, after those choices were locked.</p>
+    </div>
+    <div class="method">
+      <div class="panel pad facts reveal" id="facts"></div>
+      <div class="panel pad reveal">
+        <h3>Feature ablation ladder</h3>
+        <p class="sub">Detection at the 1% false-alarm operating point, held-out test split. Filled dots use only features a live Zeek sensor can produce.</p>
+        <div class="ladder" id="ladder"></div>
+        <p class="take" id="ladder-take"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="results" aria-labelledby="h-results">
+  <div class="wrap">
+    <div class="head reveal">
+      <h2 id="h-results">Where the model breaks</h2>
+      <p>On the dataset it was trained on, the model looks strong. On other networks, detection collapses and false alarms rise. Every figure below is read from the results files in the repository.</p>
+    </div>
+    <div class="rows" id="breakage">
+      <div class="row colhead"><div class="where">Tested on</div><div>Attacks caught</div><div>False alarms on normal traffic</div></div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="guardrails" aria-labelledby="h-guard">
+  <div class="wrap">
+    <div class="head reveal">
+      <h2 id="h-guard">What the deployment adds</h2>
+      <p>Because the classifier does not transfer, it never runs alone. Three checks sit around it, each measured on Zeek traffic.</p>
+    </div>
+    <div class="bento">
+      <article class="panel cell wide reveal">
+        <div><h3>Per-sensor alert thresholds</h3>
+        <p>Each sensor gets its own threshold, set from days of its traffic that the operator vouches for. On CSE-CIC-IDS2018 this cut false alarms on ordinary hosts by about seven times.</p></div>
+        <div class="pair" id="thresholds"></div>
+      </article>
+      <article class="panel cell reveal">
+        <h3>Drift against the site's own baseline</h3>
+        <p>Against the training data, normal lab traffic already reads as drift. Against the site's own baseline it reads calm, and the attacks sit far above the alarm line.</p>
+        <div id="psi"></div>
+      </article>
+      <article class="panel cell reveal" id="scan-cell">
+        <h3>A port-scan test the model cannot do</h3>
+        <p id="scan-copy"></p>
+        <div class="scanfigs" id="scanfigs"></div>
+        <div class="contacts" id="contacts" aria-hidden="true"></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="budget" aria-labelledby="h-budget">
+  <div class="wrap">
+    <div class="head reveal">
+      <h2 id="h-budget">Choose an alert budget</h2>
+      <p>A smaller false-alarm budget means fewer alerts and more missed attacks. Figures are from the held-out UNSW-NB15 test split.</p>
+    </div>
+    <div class="panel budget reveal">
+      <div><div class="sub" style="margin:0 0 8px" id="ops-label">False-alarm budget</div><span class="seg" role="group" aria-labelledby="ops-label" id="ops-seg"></span></div>
+      <div class="figs">
+        <div><div class="num roll" id="op-thr"></div><div class="lab">alert threshold</div></div>
+        <div><div class="num roll hl" id="op-det"></div><div class="lab">of attacks caught</div></div>
+        <div><div class="num roll" id="op-fa"></div><div class="lab">false alarms per million normal flows</div></div>
+      </div>
+      <p class="deployed" id="op-note"></p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p id="prov"></p>
+    <nav aria-label="Project links"><a href="https://github.com/DarrenSuw/drift-anchor">Source</a><a href="https://github.com/DarrenSuw/drift-anchor#readme">Write-up</a><a href="https://github.com/DarrenSuw/drift-anchor/blob/main/MODEL_CARD.md">Model card</a></nav>
+    <p>Built by Darren Cornelius Suwandi. This page replays recorded data generated by <span class="mono">scripts/build_showcase.py</span> and makes no AWS calls.</p>
+    <p class="credits"><span>Credits: visual direction for this page was inspired by <a href="https://ethena.fi/">Ethena</a>. Typefaces are <a href="https://github.com/Dicotype/Funnel">Funnel Display</a>, <a href="https://github.com/vercel/geist-font">Geist</a> and Geist Mono, all under the SIL Open Font License. Datasets: UNSW-NB15, CSE-CIC-IDS2018 and CTU-13, credited in the <a href="https://github.com/DarrenSuw/drift-anchor#readme">write-up</a>.</span></p>
+  </div>
+</footer>
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script src="data/showcase.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+</body>
+</html>
