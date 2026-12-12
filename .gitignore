@@ -10,12 +10,12 @@ dist/
 build/
 
 # Data — original CSVs and processed parquets are not committed
-data/
-!data/.gitkeep
+/data/
+!/data/.gitkeep
 
 # Models — serialised objects are uploaded to S3, not committed
-models/
-!models/.gitkeep
+/models/
+!/models/.gitkeep
 
 # Terraform
 **/.terraform/
